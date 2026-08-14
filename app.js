@@ -1,0 +1,1170 @@
+/*
+ * app.js — Datenmodell, Rotationslogik, Plan-Verwaltung und Oberfläche.
+ */
+(function () {
+  'use strict';
+
+  var GROUP_COUNT = 8;
+  var STORAGE_KEY = 'miniplan.v1';
+
+  var MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
+    'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  var WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+  var WEEKDAYS_FULL = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch',
+    'Donnerstag', 'Freitag', 'Samstag'];
+
+  // Voreinstellung für die Gottesdienst-Liste des Generators.
+  var DEFAULT_SERVICES = [
+    { weekday: 0, time: '09:00', location: 'St. Johann', count: 2, on: true },
+    { weekday: 0, time: '18:00', location: 'Gorheim', count: 1, on: true }
+  ];
+
+  var MODE_LABEL = { rotation: 'Reihum', all: 'Alle ministrieren', leiter: 'Leiterrunde' };
+
+  /* ------------------------------------------------------------- Hilfsmittel */
+
+  var $ = function (sel, root) { return (root || document).querySelector(sel); };
+  var $$ = function (sel, root) {
+    return Array.prototype.slice.call((root || document).querySelectorAll(sel));
+  };
+
+  function el(tag, attrs, children) {
+    var node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        if (k === 'class') node.className = attrs[k];
+        else if (k === 'text') node.textContent = attrs[k];
+        else if (k.slice(0, 2) === 'on') node.addEventListener(k.slice(2), attrs[k]);
+        else if (attrs[k] !== null && attrs[k] !== false) node.setAttribute(k, attrs[k]);
+      });
+    }
+    (children || []).forEach(function (c) {
+      if (c) node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    });
+    return node;
+  }
+
+  function uid() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  /** "2026-09-07" -> Date (lokal, ohne Zeitzonenverschiebung) */
+  function parseDate(iso) {
+    var p = String(iso || '').split('-');
+    return new Date(+p[0], +p[1] - 1, +p[2]);
+  }
+
+  function toISO(d) {
+    return d.getFullYear() + '-' +
+      ('0' + (d.getMonth() + 1)).slice(-2) + '-' +
+      ('0' + d.getDate()).slice(-2);
+  }
+
+  /** "So, 07.09." */
+  function formatDate(iso) {
+    var d = parseDate(iso);
+    if (isNaN(d)) return iso || '';
+    return WEEKDAYS[d.getDay()] + ', ' +
+      ('0' + d.getDate()).slice(-2) + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.';
+  }
+
+  function monthKey(iso) {
+    var d = parseDate(iso);
+    return isNaN(d) ? '' : d.getFullYear() + '-' + d.getMonth();
+  }
+
+  function monthLabel(iso) {
+    var d = parseDate(iso);
+    return isNaN(d) ? '' : MONTHS[d.getMonth()] + ' ' + d.getFullYear();
+  }
+
+  function today() { return toISO(new Date()); }
+
+  /* ------------------------------------------------------------ Datenmodell */
+
+  function newEvent(overrides) {
+    return Object.assign({
+      id: uid(),
+      date: today(),
+      time: '09:00',
+      location: 'St. Johann',
+      note: '',
+      mode: 'rotation',
+      count: 2,
+      manualGroups: null
+    }, overrides || {});
+  }
+
+  function newPlan(overrides) {
+    var now = new Date();
+    return Object.assign({
+      id: uid(),
+      monthFrom: MONTHS[now.getMonth()],
+      monthTo: MONTHS[(now.getMonth() + 2) % 12],
+      year: now.getFullYear(),
+      lastGroup: GROUP_COUNT,
+      orientation: 'portrait',
+      events: []
+    }, overrides || {});
+  }
+
+  function planTitle(plan) {
+    var from = (plan.monthFrom || '').trim();
+    var to = (plan.monthTo || '').trim();
+    if (from && to && from !== to) return 'Ministrierplan für die Monate ' + from + ' bis ' + to;
+    return 'Ministrierplan für den Monat ' + (from || to);
+  }
+
+  /** Kurzform für die Plan-Auswahl oben — der volle Titel wäre dort zu lang. */
+  function planShortLabel(plan) {
+    var from = (plan.monthFrom || '').trim();
+    var to = (plan.monthTo || '').trim();
+    var span = from && to && from !== to ? from + '–' + to : (from || to);
+    return span + ' · ' + plan.events.length + (plan.events.length === 1 ? ' Termin' : ' Termine');
+  }
+
+  /* --------------------------------------------------------------- Rotation */
+
+  function sortedEvents(plan) {
+    return plan.events.slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      if (a.time !== b.time) return a.time < b.time ? -1 : 1;
+      return 0;
+    });
+  }
+
+  /**
+   * Berechnet die Einteilung. Sondertermine ("Alle" / "Leiterrunde") lassen den
+   * Zeiger unberührt — die Reihenfolge läuft danach nahtlos weiter.
+   * Eine manuelle Übersteuerung ersetzt die Gruppen, rückt den Zeiger aber
+   * regulär vor, damit ein Tausch nicht den restlichen Plan verschiebt.
+   */
+  function computeAssignments(plan) {
+    var pointer = ((plan.lastGroup || 0) % GROUP_COUNT + GROUP_COUNT) % GROUP_COUNT;
+    var events = sortedEvents(plan);
+    var result = [];
+
+    events.forEach(function (ev) {
+      var entry = { event: ev, mode: ev.mode, groups: [], manual: false };
+
+      if (ev.mode === 'rotation') {
+        var n = Math.max(1, Math.min(GROUP_COUNT, ev.count || 1));
+        var auto = [];
+        for (var i = 0; i < n; i++) {
+          auto.push(pointer + 1);
+          pointer = (pointer + 1) % GROUP_COUNT;
+        }
+        if (ev.manualGroups && ev.manualGroups.length) {
+          entry.groups = ev.manualGroups.slice().sort(function (a, b) { return a - b; });
+          entry.manual = true;
+        } else {
+          entry.groups = auto;
+        }
+      } else if (ev.mode === 'all') {
+        for (var g = 1; g <= GROUP_COUNT; g++) entry.groups.push(g);
+      }
+      // "leiter": keine Gruppen, Zeiger bleibt stehen.
+
+      result.push(entry);
+    });
+
+    return result;
+  }
+
+  /** Zählt Einsätze je Gruppe — für den Ausgewogenheits-Hinweis. */
+  function groupTally(assignments) {
+    var tally = {};
+    for (var g = 1; g <= GROUP_COUNT; g++) tally[g] = 0;
+    assignments.forEach(function (a) {
+      if (a.mode === 'rotation') a.groups.forEach(function (g) { tally[g]++; });
+    });
+    return tally;
+  }
+
+  /* --------------------------------------------------------------- Speicher */
+
+  var storageOK = true;
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.plans) && parsed.plans.length) return parsed;
+    } catch (e) {
+      storageOK = false;
+    }
+    return null;
+  }
+
+  function saveState() {
+    if (!storageOK) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        plans: state.plans,
+        activeId: state.activeId,
+        services: state.services
+      }));
+    } catch (e) {
+      storageOK = false;
+      showStorageWarning();
+    }
+  }
+
+  function showStorageWarning() {
+    var banner = $('#storage-warning');
+    banner.hidden = false;
+  }
+
+  var state = loadState() || (function () {
+    var p = newPlan();
+    return { plans: [p], activeId: p.id };
+  })();
+
+  // Ältere Sicherungen kennen die Gottesdienst-Liste noch nicht.
+  if (!Array.isArray(state.services) || !state.services.length) {
+    state.services = JSON.parse(JSON.stringify(DEFAULT_SERVICES));
+  }
+
+  function activePlan() {
+    var found = state.plans.filter(function (p) { return p.id === state.activeId; })[0];
+    if (!found) {
+      found = state.plans[0];
+      state.activeId = found.id;
+    }
+    return found;
+  }
+
+  /* --------------------------------------------------------------- Generator */
+
+  /**
+   * Läuft den Zeitraum Tag für Tag ab und legt jeden Gottesdienst an, dessen
+   * Wochentag passt. Dadurch lassen sich z.B. Samstag-Vorabendmesse und die
+   * beiden Sonntagsgottesdienste in einem Durchgang erzeugen.
+   */
+  function generateEvents(fromISO, toISO_, services) {
+    var start = parseDate(fromISO);
+    var end = parseDate(toISO_);
+    if (isNaN(start) || isNaN(end) || start > end) return [];
+
+    var created = [];
+    var cursor = new Date(start.getTime());
+    var guard = 0;
+    while (cursor <= end && guard++ < 1500) {
+      var day = cursor.getDay();
+      var iso = toISO(cursor);
+      services.forEach(function (svc) {
+        if (svc.weekday !== day) return;
+        created.push(newEvent({
+          date: iso, time: svc.time, location: svc.location,
+          mode: 'rotation', count: svc.count
+        }));
+      });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    return created;
+  }
+
+  function renderServices() {
+    var list = $('#svc-list');
+    list.innerHTML = '';
+
+    if (!state.services.length) {
+      list.appendChild(el('div', { id: 'svc-empty',
+        text: 'Keine Gottesdienste hinterlegt. Füge unten einen hinzu.' }));
+      return;
+    }
+
+    state.services.forEach(function (svc, idx) {
+      var row = el('div', { class: 'svc' + (svc.on ? '' : ' off') });
+
+      row.appendChild(el('div', { class: 'check' }, [
+        el('input', {
+          type: 'checkbox', checked: svc.on ? 'checked' : null,
+          title: 'Beim Anlegen berücksichtigen',
+          onchange: function (e) { svc.on = e.target.checked; saveState(); renderServices(); }
+        })
+      ]));
+
+      var wdSel = el('select', {
+        onchange: function (e) { svc.weekday = parseInt(e.target.value, 10); saveState(); }
+      });
+      WEEKDAYS_FULL.forEach(function (name, i) {
+        wdSel.appendChild(el('option', {
+          value: String(i), selected: svc.weekday === i ? 'selected' : null, text: name
+        }));
+      });
+      // Beschriftungen nur über der ersten Zeile — darunter erklärt sich die
+      // Spalte von selbst. "align-items: end" hält die Zeilen bündig.
+      var lbl = function (text) { return idx === 0 ? el('label', { text: text }) : null; };
+
+      row.appendChild(el('div', { class: 'field' }, [lbl('Wochentag'), wdSel]));
+
+      row.appendChild(el('div', { class: 'field' }, [
+        lbl('Uhrzeit'),
+        el('input', {
+          type: 'time', value: svc.time,
+          onchange: function (e) { svc.time = e.target.value; saveState(); }
+        })
+      ]));
+
+      row.appendChild(el('div', { class: 'field' }, [
+        lbl('Ort'),
+        el('input', {
+          type: 'text', value: svc.location, placeholder: 'Ort',
+          oninput: function (e) { svc.location = e.target.value; saveState(); }
+        })
+      ]));
+
+      row.appendChild(el('div', { class: 'field' }, [
+        lbl('Gruppen'),
+        el('input', {
+          type: 'number', min: '1', max: String(GROUP_COUNT), value: String(svc.count),
+          onchange: function (e) {
+            svc.count = Math.max(1, Math.min(GROUP_COUNT, parseInt(e.target.value, 10) || 1));
+            e.target.value = String(svc.count);
+            saveState();
+          }
+        })
+      ]));
+
+      row.appendChild(el('div', { class: 'del' }, [
+        el('button', {
+          class: 'icon-btn danger', title: 'Gottesdienst entfernen', text: '×',
+          onclick: function () { state.services.splice(idx, 1); saveState(); renderServices(); }
+        })
+      ]));
+
+      list.appendChild(row);
+    });
+  }
+
+  /* ---------------------------------------------------------- UI: Plan-Kopf */
+
+  function renderPlanBar() {
+    var plan = activePlan();
+    var select = $('#plan-select');
+    select.innerHTML = '';
+    state.plans.forEach(function (p) {
+      select.appendChild(el('option', {
+        value: p.id,
+        selected: p.id === plan.id ? 'selected' : null,
+        text: planShortLabel(p)
+      }));
+    });
+  }
+
+  function renderSettings() {
+    var plan = activePlan();
+    $('#month-from').value = plan.monthFrom;
+    $('#month-to').value = plan.monthTo;
+    $('#last-group').value = String(plan.lastGroup);
+    $('#orientation').value = plan.orientation;
+    $('#plan-title-preview').textContent = planTitle(plan);
+  }
+
+  /* -------------------------------------------------------- UI: Terminliste */
+
+  var editingId = null;   // Termin, dessen Gruppen gerade manuell gesetzt werden
+  var flashId = null;     // zuletzt angelegter Termin, kurz hervorgehoben
+  var flashTimer = null;
+
+  /** Hebt einen neu angelegten Termin für ein paar Sekunden hervor. */
+  function flashEvent(id) {
+    flashId = id;
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(function () {
+      flashId = null;
+      renderEvents();
+    }, 6000);
+  }
+
+  function renderEvents() {
+    var plan = activePlan();
+    var assignments = computeAssignments(plan);
+    var body = $('#event-rows');
+    body.innerHTML = '';
+
+    $('#event-count').textContent = plan.events.length === 1
+      ? '1 Termin' : plan.events.length + ' Termine';
+    $('#event-empty').hidden = plan.events.length > 0;
+
+    var lastMonth = null;
+
+    assignments.forEach(function (entry) {
+      var ev = entry.event;
+      var mk = monthKey(ev.date);
+      if (mk && mk !== lastMonth) {
+        lastMonth = mk;
+        var band = el('tr', { class: 'month-band' }, [
+          el('td', { colspan: '8', text: monthLabel(ev.date) })
+        ]);
+        body.appendChild(band);
+      }
+
+      var cls = [];
+      if (ev.mode !== 'rotation') cls.push('special');
+      if (ev.id === flashId) cls.push('just-added');
+      var row = el('tr', { class: cls.join(' ') });
+
+      var wd = parseDate(ev.date);
+      row.appendChild(el('td', { class: 'date-cell' }, [
+        el('span', {
+          class: 'wd' + (!isNaN(wd) && wd.getDay() === 0 ? ' wd-sun' : ''),
+          text: isNaN(wd) ? '–' : WEEKDAYS[wd.getDay()]
+        }),
+        el('input', {
+          type: 'date', value: ev.date, class: 'i-date',
+          onchange: function (e) { ev.date = e.target.value; commit(true); }
+        })
+      ]));
+
+      row.appendChild(el('td', {}, [
+        el('input', {
+          type: 'time', value: ev.time, class: 'i-time',
+          onchange: function (e) { ev.time = e.target.value; commit(true); }
+        })
+      ]));
+
+      row.appendChild(el('td', {}, [
+        el('input', {
+          type: 'text', value: ev.location, placeholder: 'Ort', class: 'i-text',
+          oninput: function (e) { ev.location = e.target.value; commit(false); }
+        })
+      ]));
+
+      var modeSel = el('select', {
+        class: 'i-mode',
+        onchange: function (e) {
+          ev.mode = e.target.value;
+          if (ev.mode !== 'rotation') ev.manualGroups = null;
+          commit(true);
+        }
+      });
+      Object.keys(MODE_LABEL).forEach(function (m) {
+        modeSel.appendChild(el('option', {
+          value: m, selected: ev.mode === m ? 'selected' : null, text: MODE_LABEL[m]
+        }));
+      });
+      row.appendChild(el('td', {}, [modeSel]));
+
+      var countCell = el('td', {});
+      if (ev.mode === 'rotation') {
+        countCell.appendChild(el('input', {
+          type: 'number', min: '1', max: String(GROUP_COUNT), value: String(ev.count),
+          class: 'i-count',
+          onchange: function (e) {
+            ev.count = Math.max(1, Math.min(GROUP_COUNT, parseInt(e.target.value, 10) || 1));
+            ev.manualGroups = null;
+            commit(true);
+          }
+        }));
+      } else {
+        countCell.appendChild(el('span', { class: 'muted', text: '–' }));
+      }
+      row.appendChild(countCell);
+
+      row.appendChild(el('td', {}, [
+        el('input', {
+          type: 'text', value: ev.note, placeholder: 'Besonderheiten', class: 'i-text',
+          oninput: function (e) { ev.note = e.target.value; commit(false); }
+        })
+      ]));
+
+      row.appendChild(renderAssignmentCell(entry));
+
+      row.appendChild(el('td', {}, [
+        el('button', {
+          class: 'icon-btn danger', title: 'Termin löschen', text: '×',
+          onclick: function () {
+            plan.events = plan.events.filter(function (x) { return x.id !== ev.id; });
+            commit(true);
+          }
+        })
+      ]));
+
+      body.appendChild(row);
+    });
+  }
+
+  function renderAssignmentCell(entry) {
+    var ev = entry.event;
+    var cell = el('td', { class: 'assign-cell' });
+
+    if (ev.mode === 'all') {
+      cell.appendChild(el('span', { class: 'badge badge-all', text: 'Alle Gruppen' }));
+      return cell;
+    }
+    if (ev.mode === 'leiter') {
+      cell.appendChild(el('span', { class: 'badge badge-leiter', text: 'Leiterrunde' }));
+      return cell;
+    }
+
+    if (editingId === ev.id) {
+      var picker = el('div', { class: 'group-picker' });
+      var current = entry.groups.slice();
+      for (var g = 1; g <= GROUP_COUNT; g++) {
+        (function (num) {
+          picker.appendChild(el('button', {
+            class: 'chip' + (current.indexOf(num) >= 0 ? ' chip-on' : ''),
+            text: String(num),
+            onclick: function () {
+              var base = (ev.manualGroups || entry.groups).slice();
+              var idx = base.indexOf(num);
+              if (idx >= 0) base.splice(idx, 1); else base.push(num);
+              ev.manualGroups = base.length ? base : null;
+              commit(true);
+            }
+          }));
+        })(g);
+      }
+      picker.appendChild(el('button', {
+        class: 'link-btn', text: 'automatisch',
+        onclick: function () { ev.manualGroups = null; editingId = null; commit(true); }
+      }));
+      picker.appendChild(el('button', {
+        class: 'link-btn', text: 'fertig',
+        onclick: function () { editingId = null; commit(true); }
+      }));
+      cell.appendChild(picker);
+      return cell;
+    }
+
+    var wrap = el('span', { class: 'assign-view' });
+    entry.groups.forEach(function (g) {
+      wrap.appendChild(el('span', { class: 'chip chip-on', text: String(g) }));
+    });
+    if (entry.manual) {
+      wrap.appendChild(el('span', { class: 'manual-tag', title: 'Manuell festgelegt', text: 'manuell' }));
+    }
+    wrap.appendChild(el('button', {
+      class: 'icon-btn', title: 'Gruppen manuell festlegen', text: '✎',
+      onclick: function () { editingId = ev.id; commit(false); renderEvents(); }
+    }));
+    cell.appendChild(wrap);
+    return cell;
+  }
+
+  /* ------------------------------------------------------------ UI: Vorschau */
+
+  function renderPreview() {
+    var plan = activePlan();
+    var assignments = computeAssignments(plan);
+
+    $('#preview-title').textContent = planTitle(plan);
+
+    var head = $('#preview-head');
+    head.innerHTML = '';
+    var hr = el('tr', {}, [
+      el('th', { class: 'c-date', text: 'Datum' }),
+      el('th', { class: 'c-time', text: 'Zeit' }),
+      el('th', { class: 'c-loc', text: 'Ort' })
+    ]);
+    for (var g = 1; g <= GROUP_COUNT; g++) {
+      hr.appendChild(el('th', { class: 'c-grp', text: String(g) }));
+    }
+    hr.appendChild(el('th', { class: 'c-note', text: 'Besonderheiten' }));
+    head.appendChild(hr);
+
+    var body = $('#preview-body');
+    body.innerHTML = '';
+    $('#preview-empty').hidden = assignments.length > 0;
+
+    var lastMonth = null;
+    assignments.forEach(function (entry) {
+      var ev = entry.event;
+      var mk = monthKey(ev.date);
+      if (mk && mk !== lastMonth) {
+        lastMonth = mk;
+        body.appendChild(el('tr', { class: 'pv-month' }, [
+          el('td', { colspan: String(4 + GROUP_COUNT), text: monthLabel(ev.date) })
+        ]));
+      }
+
+      var cls = entry.mode === 'all' ? 'pv-special'
+        : entry.mode === 'leiter' ? 'pv-special' : '';
+      var row = el('tr', { class: cls }, [
+        el('td', { class: 'c-date', text: formatDate(ev.date) }),
+        el('td', { class: 'c-time', text: ev.time }),
+        el('td', { class: 'c-loc', text: ev.location || '' })
+      ]);
+
+      if (entry.mode === 'leiter') {
+        row.appendChild(el('td', {
+          class: 'c-span', colspan: String(GROUP_COUNT), text: 'Leiterrunde'
+        }));
+      } else {
+        for (var i = 1; i <= GROUP_COUNT; i++) {
+          var on = entry.groups.indexOf(i) >= 0;
+          row.appendChild(el('td', {
+            class: 'c-grp' + (on ? ' on' : ''), text: on ? '✓' : ''
+          }));
+        }
+      }
+
+      row.appendChild(el('td', { class: 'c-note', text: ev.note || '' }));
+      body.appendChild(row);
+    });
+
+    renderTally(assignments);
+  }
+
+  function renderTally(assignments) {
+    var tally = groupTally(assignments);
+    var box = $('#tally');
+    box.innerHTML = '';
+    var counts = [];
+    for (var g = 1; g <= GROUP_COUNT; g++) counts.push(tally[g]);
+    var min = Math.min.apply(null, counts);
+    var max = Math.max.apply(null, counts);
+
+    for (var i = 1; i <= GROUP_COUNT; i++) {
+      box.appendChild(el('span', { class: 'tally-item' }, [
+        el('strong', { text: 'Gruppe ' + i }),
+        el('span', { text: ' · ' + tally[i] + '×' })
+      ]));
+    }
+    $('#tally-hint').textContent = max - min > 1
+      ? 'Hinweis: Die Einsätze sind ungleich verteilt (' + min + '–' + max + '×). '
+        + 'Das passiert, wenn die Terminzahl kein Vielfaches von 8 ist oder Gruppen manuell gesetzt wurden.'
+      : '';
+  }
+
+  /* -------------------------------------------------------------- PDF-Ausgabe */
+
+  var C = {
+    ink: [38, 32, 32],
+    soft: [124, 110, 110],
+    headBg: [140, 47, 47],
+    headText: [255, 255, 255],
+    zebra: [250, 246, 246],
+    monthBg: [242, 226, 226],
+    specialBg: [253, 244, 232],
+    border: [216, 202, 202],
+    rule: [234, 226, 226]
+  };
+
+  var LOGO_NOTE = 'Treffpunkt immer 15 Minuten vor Gottesdienstbeginn!';
+
+  // Das Logo wird einmal geladen und danach wiederverwendet.
+  var logoPromise = null;
+  function getLogo() {
+    if (!logoPromise) {
+      logoPromise = (typeof window.MINI_LOGO === 'string')
+        ? MiniPDF.loadImage(window.MINI_LOGO).catch(function () { return null; })
+        : Promise.resolve(null);
+    }
+    return logoPromise;
+  }
+
+  function buildPDF(logo) {
+    var plan = activePlan();
+    var assignments = computeAssignments(plan);
+    var landscape = plan.orientation === 'landscape';
+    var pageW = landscape ? 841.89 : 595.28;
+    var pageH = landscape ? 595.28 : 841.89;
+    var margin = 36;
+    var usable = pageW - margin * 2;
+
+    var groupW = landscape ? 26 : 21;
+    var dateW = 78, timeW = 38;
+    var rest = usable - dateW - timeW - groupW * GROUP_COUNT;
+    var locW = Math.round(rest * 0.42);
+    var noteW = rest - locW;
+
+    // Spaltenanfänge
+    var xDate = margin;
+    var xTime = xDate + dateW;
+    var xLoc = xTime + timeW;
+    var xGroups = xLoc + locW;
+    var xNote = xGroups + groupW * GROUP_COUNT;
+    var xEnd = margin + usable;
+
+    var fsBody = 8.6, fsHead = 8.6, fsMonth = 9;
+    var headH = 22, monthH = 17;
+    // Platz für Fußzeile und den Treffpunkt-Hinweis unter der Tabelle.
+    var bottomLimit = pageH - margin - 62;
+
+    var doc = new MiniPDF.Doc(pageW, pageH);
+    var y = 0;
+
+    // Kopfbereich: Logo links im Original, rechts gespiegelt — die beiden
+    // schauen sich dadurch über den Titel hinweg an.
+    var logoH = 62;
+    var logoW = logo ? logoH * (logo.width / logo.height) : 0;
+    var logoName = logo ? doc.addImage(logo) : null;
+    var ruleY = margin + logoH + 8;
+    var TABLE_TOP = ruleY + 15;
+
+    // Titelgröße so wählen, dass er zwischen die Logos passt.
+    var titleText = planTitle(plan);
+    var titleRoom = usable - (logoW + 14) * 2;
+    var titleSize = 17;
+    while (titleSize > 10 && MiniPDF.textWidth(titleText, titleSize, true) > titleRoom) {
+      titleSize -= 0.5;
+    }
+
+    function drawTitle() {
+      if (logoName) {
+        doc.drawImage(logoName, margin, margin, logoW, logoH, false);
+        doc.drawImage(logoName, xEnd - logoW, margin, logoW, logoH, true);
+      }
+      doc.text(titleText, pageW / 2, margin + logoH / 2 + titleSize * 0.36, {
+        size: titleSize, bold: true, align: 'center', color: C.ink
+      });
+      doc.line(margin, ruleY, xEnd, ruleY, C.headBg, 1.2);
+      return TABLE_TOP;
+    }
+
+    function drawTableHead(top) {
+      doc.rect(margin, top, usable, headH, C.headBg);
+      var base = top + headH / 2 + fsHead * 0.36;
+      doc.text('Datum', xDate + 6, base, { size: fsHead, bold: true, color: C.headText });
+      doc.text('Zeit', xTime + 6, base, { size: fsHead, bold: true, color: C.headText });
+      doc.text('Ort', xLoc + 6, base, { size: fsHead, bold: true, color: C.headText });
+      for (var g = 0; g < GROUP_COUNT; g++) {
+        doc.text(String(g + 1), xGroups + groupW * g + groupW / 2, base,
+          { size: fsHead, bold: true, align: 'center', color: C.headText });
+      }
+      doc.text('Besonderheiten', xNote + 6, base, { size: fsHead, bold: true, color: C.headText });
+      return top + headH;
+    }
+
+    function startPage(first) {
+      if (!first) doc.newPage();
+      var top = drawTitle();
+      return drawTableHead(top);
+    }
+
+    y = startPage(true);
+    var tableTop = TABLE_TOP;
+    var pageTops = [tableTop];
+
+    var lastMonth = null;
+    var rowIndex = 0;
+    var pageBottoms = [];   // tatsächliche Unterkante der Tabelle je Seite
+    // Zeilen mit "Leiterrunde": dort wird der Text über die Gruppenspalten
+    // gesetzt, die senkrechten Trennlinien müssen dafür ausgespart werden.
+    var leiterBands = [];
+
+    assignments.forEach(function (entry) {
+      var ev = entry.event;
+      var noteLines = MiniPDF.wrapText(ev.note, noteW - 12, fsBody, false, 2);
+      var rowH = Math.max(19, 8 + noteLines.length * 11);
+
+      var mk = monthKey(ev.date);
+      var needsBand = mk && mk !== lastMonth;
+      var needed = rowH + (needsBand ? monthH : 0);
+
+      if (y + needed > bottomLimit) {
+        pageBottoms.push(y);
+        y = startPage(false);
+        tableTop = TABLE_TOP;
+        pageTops.push(tableTop);
+        lastMonth = null;
+        rowIndex = 0;
+        needsBand = !!mk;
+      }
+
+      if (needsBand) {
+        lastMonth = mk;
+        doc.rect(margin, y, usable, monthH, C.monthBg);
+        doc.text(monthLabel(ev.date), xDate + 6, y + monthH / 2 + fsMonth * 0.36,
+          { size: fsMonth, bold: true, color: C.headBg });
+        y += monthH;
+      }
+
+      var special = entry.mode !== 'rotation';
+      if (special) doc.rect(margin, y, usable, rowH, C.specialBg);
+      else if (rowIndex % 2) doc.rect(margin, y, usable, rowH, C.zebra);
+      rowIndex++;
+
+      if (entry.mode === 'leiter') {
+        leiterBands.push({ page: doc.pages.length - 1, y0: y, y1: y + rowH });
+      }
+
+      var base = y + rowH / 2 + fsBody * 0.36;
+      var firstLine = noteLines.length > 1 ? y + 13 : base;
+
+      doc.text(formatDate(ev.date), xDate + 6, base, { size: fsBody, bold: true, color: C.ink });
+      doc.text(ev.time, xTime + 6, base, { size: fsBody, color: C.ink });
+      doc.text(MiniPDF.ellipsize(ev.location || '', locW - 12, fsBody, false),
+        xLoc + 6, base, { size: fsBody, color: C.ink });
+
+      if (entry.mode === 'leiter') {
+        doc.text('Leiterrunde', xGroups + (groupW * GROUP_COUNT) / 2, base,
+          { size: fsBody, bold: true, align: 'center', color: C.headBg });
+      } else {
+        for (var g = 1; g <= GROUP_COUNT; g++) {
+          if (entry.groups.indexOf(g) >= 0) {
+            doc.check(xGroups + groupW * (g - 1) + groupW / 2, y + rowH / 2, 7.5, C.headBg);
+          }
+        }
+      }
+
+      noteLines.forEach(function (ln, i) {
+        doc.text(ln, xNote + 6, (noteLines.length > 1 ? firstLine + i * 11 : base),
+          { size: fsBody, color: C.soft });
+      });
+
+      y += rowH;
+      doc.line(margin, y, xEnd, y, C.rule, 0.5);
+    });
+
+    pageBottoms.push(y);
+
+    // Rahmen und senkrechte Linien je Seite nachziehen.
+    var totalPages = doc.pageCount();
+    var xsOuter = [xDate, xTime, xLoc, xGroups, xNote, xEnd];
+    var xsInner = [];
+    for (var g2 = 1; g2 < GROUP_COUNT; g2++) xsInner.push(xGroups + groupW * g2);
+
+    for (var p = 0; p < totalPages; p++) {
+      doc.buf = doc.pages[p];
+      var top = pageTops[p];
+      var bottom = pageBottoms[p];
+
+      xsOuter.forEach(function (x) {
+        doc.line(x, top, x, bottom, C.border, 0.5);
+      });
+
+      // Trennlinien zwischen den Gruppenspalten, unterbrochen an
+      // "Leiterrunde"-Zeilen, damit der Text nicht durchgestrichen wirkt.
+      var gaps = leiterBands.filter(function (b) { return b.page === p; })
+        .sort(function (a, b) { return a.y0 - b.y0; });
+      xsInner.forEach(function (x) {
+        var from = top;
+        gaps.forEach(function (b) {
+          if (b.y0 > from) doc.line(x, from, x, b.y0, C.border, 0.5);
+          from = Math.max(from, b.y1);
+        });
+        if (bottom > from) doc.line(x, from, x, bottom, C.border, 0.5);
+      });
+      doc.line(margin, top, xEnd, top, C.border, 0.6);
+      doc.line(margin, bottom, xEnd, bottom, C.border, 0.8);
+
+      // Treffpunkt-Hinweis, deutlich abgesetzt unter der Tabelle.
+      var noteY = bottom + 26;
+      var noteW2 = MiniPDF.textWidth(LOGO_NOTE, 10.5, true) + 26;
+      doc.rect(pageW / 2 - noteW2 / 2, noteY - 13, noteW2, 21, C.monthBg);
+      doc.text(LOGO_NOTE, pageW / 2, noteY + 1.5,
+        { size: 10.5, bold: true, align: 'center', color: C.headBg });
+
+      // Fußzeile. Das Häkchen wird gezeichnet, nicht gesetzt — U+2713 gibt es
+      // in WinAnsi nicht und würde als "?" erscheinen.
+      var fy = pageH - margin + 2;
+      doc.check(margin + 4, fy - 2.6, 6.5, C.soft);
+      doc.text('= eingeteilt   ·   Alle = alle Gruppen   ·   Leiterrunde = Leiterrunde ministriert',
+        margin + 11, fy, { size: 7.5, color: C.soft });
+      doc.text('Erstellt am ' + formatToday() + '   ·   Seite ' + (p + 1) + ' von ' + totalPages,
+        xEnd, fy, { size: 7.5, color: C.soft, align: 'right' });
+    }
+    doc.buf = doc.pages[doc.pages.length - 1];
+
+    return doc.build();
+  }
+
+  function formatToday() {
+    var d = new Date();
+    return ('0' + d.getDate()).slice(-2) + '.' +
+      ('0' + (d.getMonth() + 1)).slice(-2) + '.' + d.getFullYear();
+  }
+
+  function downloadBlob(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = el('a', { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+
+  function safeFilename(str) {
+    return str.replace(/[^\wäöüÄÖÜß\-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+  }
+
+  /* ------------------------------------------------------------- Neuzeichnen */
+
+  function commit(full) {
+    saveState();
+    if (full) renderEvents();
+    renderPreview();
+    renderPlanBar();
+    $('#plan-title-preview').textContent = planTitle(activePlan());
+  }
+
+  function renderAll() {
+    renderPlanBar();
+    renderSettings();
+    renderServices();
+    renderEvents();
+    renderPreview();
+  }
+
+  /* -------------------------------------------------- Dialog: Einzeltermin */
+
+  function updateDialogWeekday() {
+    var d = parseDate($('#dlg-date').value);
+    $('#dlg-weekday').textContent = isNaN(d) ? '' : WEEKDAYS_FULL[d.getDay()];
+  }
+
+  function openEventDialog() {
+    var plan = activePlan();
+
+    // Als Startdatum den Tag nach dem letzten Termin vorschlagen.
+    var last = sortedEvents(plan).slice(-1)[0];
+    var start = last ? new Date(parseDate(last.date).getTime() + 864e5) : new Date();
+    $('#dlg-date').value = toISO(start);
+    $('#dlg-time').value = '09:00';
+    $('#dlg-loc').value = '';
+    $('#dlg-mode').value = 'rotation';
+    $('#dlg-count').value = '2';
+    $('#dlg-note').value = '';
+    $('#dlg-count-field').style.visibility = 'visible';
+    updateDialogWeekday();
+
+    // Bereits verwendete Orte als Vorschläge anbieten.
+    var seen = {};
+    state.services.forEach(function (s) { if (s.location) seen[s.location] = true; });
+    plan.events.forEach(function (e) { if (e.location) seen[e.location] = true; });
+    var dl = $('#dlg-locations');
+    dl.innerHTML = '';
+    Object.keys(seen).forEach(function (loc) {
+      dl.appendChild(el('option', { value: loc }));
+    });
+
+    $('#event-dialog').showModal();
+    $('#dlg-date').focus();
+  }
+
+  function saveEventDialog() {
+    var date = $('#dlg-date').value;
+    if (!date) { alert('Bitte ein Datum angeben.'); $('#dlg-date').focus(); return; }
+
+    var mode = $('#dlg-mode').value;
+    var ev = newEvent({
+      date: date,
+      time: $('#dlg-time').value || '09:00',
+      location: $('#dlg-loc').value.trim(),
+      note: $('#dlg-note').value.trim(),
+      mode: mode,
+      count: mode === 'rotation'
+        ? Math.max(1, Math.min(GROUP_COUNT, parseInt($('#dlg-count').value, 10) || 1))
+        : 1
+    });
+
+    activePlan().events.push(ev);
+    $('#event-dialog').close();
+    flashEvent(ev.id);
+    commit(true);
+
+    // Zur neuen Zeile scrollen, damit die Hervorhebung auch gesehen wird.
+    var row = $('#event-rows tr.just-added');
+    if (row) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+
+  /* ------------------------------------------------------------------ Events */
+
+  function wire() {
+    $('#plan-select').addEventListener('change', function (e) {
+      state.activeId = e.target.value;
+      editingId = null;
+      saveState();
+      renderAll();
+    });
+
+    $('#plan-new').addEventListener('click', function () {
+      var p = newPlan();
+      state.plans.push(p);
+      state.activeId = p.id;
+      editingId = null;
+      saveState();
+      renderAll();
+    });
+
+    $('#plan-duplicate').addEventListener('click', function () {
+      var src = activePlan();
+      var copy = JSON.parse(JSON.stringify(src));
+      copy.id = uid();
+      copy.events.forEach(function (ev) { ev.id = uid(); });
+      state.plans.push(copy);
+      state.activeId = copy.id;
+      saveState();
+      renderAll();
+    });
+
+    $('#plan-delete').addEventListener('click', function () {
+      if (state.plans.length === 1) {
+        alert('Der letzte Plan kann nicht gelöscht werden. Lege zuerst einen neuen an.');
+        return;
+      }
+      var plan = activePlan();
+      if (!confirm('„' + planTitle(plan) + '" mit ' + plan.events.length +
+        ' Terminen wirklich löschen?')) return;
+      state.plans = state.plans.filter(function (p) { return p.id !== plan.id; });
+      state.activeId = state.plans[0].id;
+      saveState();
+      renderAll();
+    });
+
+    ['#month-from', '#month-to'].forEach(function (sel) {
+      $(sel).addEventListener('input', function (e) {
+        var plan = activePlan();
+        plan[sel === '#month-from' ? 'monthFrom' : 'monthTo'] = e.target.value;
+        commit(false);
+      });
+    });
+
+    $('#last-group').addEventListener('change', function (e) {
+      activePlan().lastGroup = parseInt(e.target.value, 10);
+      commit(true);
+    });
+
+    $('#orientation').addEventListener('change', function (e) {
+      activePlan().orientation = e.target.value;
+      commit(false);
+    });
+
+    $('#gen-run').addEventListener('click', function () {
+      var from = $('#gen-from').value;
+      var to = $('#gen-to').value;
+      if (!from || !to) { alert('Bitte Zeitraum von und bis angeben.'); return; }
+
+      var services = state.services.filter(function (s) { return s.on; });
+      if (!services.length) { alert('Bitte mindestens einen Gottesdienst auswählen.'); return; }
+
+      var created = generateEvents(from, to, services);
+      if (!created.length) {
+        var tage = services.map(function (s) { return WEEKDAYS_FULL[s.weekday]; })
+          .filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', ');
+        alert('In diesem Zeitraum liegt kein passender Tag (' + tage + ').');
+        return;
+      }
+
+      var plan = activePlan();
+      // Doppelte (gleiches Datum + Uhrzeit) überspringen.
+      var known = {};
+      plan.events.forEach(function (ev) { known[ev.date + ' ' + ev.time] = true; });
+      var added = created.filter(function (ev) { return !known[ev.date + ' ' + ev.time]; });
+      plan.events = plan.events.concat(added);
+
+      var skipped = created.length - added.length;
+      commit(true);
+      $('#gen-status').textContent = added.length + ' Termine angelegt' +
+        (skipped ? ', ' + skipped + ' bereits vorhanden' : '') + '.';
+    });
+
+    $('#svc-add').addEventListener('click', function () {
+      var last = state.services[state.services.length - 1];
+      state.services.push(last
+        ? { weekday: last.weekday, time: '10:30', location: last.location, count: 1, on: true }
+        : JSON.parse(JSON.stringify(DEFAULT_SERVICES[0])));
+      saveState();
+      renderServices();
+    });
+
+    $('#event-add').addEventListener('click', openEventDialog);
+    $('#dlg-cancel').addEventListener('click', function () { $('#event-dialog').close(); });
+    $('#dlg-save').addEventListener('click', saveEventDialog);
+    $('#dlg-date').addEventListener('input', updateDialogWeekday);
+    $('#dlg-mode').addEventListener('change', function () {
+      $('#dlg-count-field').style.visibility =
+        this.value === 'rotation' ? 'visible' : 'hidden';
+    });
+
+    $('#events-clear').addEventListener('click', function () {
+      var plan = activePlan();
+      if (!plan.events.length) return;
+      if (!confirm('Alle ' + plan.events.length + ' Termine dieses Plans löschen?')) return;
+      plan.events = [];
+      commit(true);
+    });
+
+    $('#pdf-download').addEventListener('click', function () {
+      var plan = activePlan();
+      if (!plan.events.length) { alert('Es sind noch keine Termine erfasst.'); return; }
+
+      var btn = this;
+      btn.disabled = true;
+      var label = btn.textContent;
+      btn.textContent = 'PDF wird erstellt …';
+
+      getLogo()
+        .then(function (logo) { return buildPDF(logo); })
+        .then(function (blob) {
+          downloadBlob(blob, safeFilename(planTitle(plan)) + '.pdf');
+        })
+        .catch(function (err) {
+          console.error(err);
+          alert('Beim Erstellen des PDF ist ein Fehler aufgetreten: ' + err.message);
+        })
+        .then(function () {
+          btn.disabled = false;
+          btn.textContent = label;
+        });
+    });
+
+    $('#json-export').addEventListener('click', function () {
+      var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      downloadBlob(blob, 'miniplan-sicherung-' + today() + '.json');
+    });
+
+    $('#json-import').addEventListener('change', function (e) {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        try {
+          var data = JSON.parse(reader.result);
+          var plans = Array.isArray(data.plans) ? data.plans : (Array.isArray(data) ? data : null);
+          if (!plans || !plans.length) throw new Error('Keine Pläne in der Datei gefunden.');
+
+          // Gottesdienst-Liste nur übernehmen, wenn die eigene noch unberührt
+          // ist — sonst würde eine Sicherung die eigenen Einstellungen kippen.
+          if (Array.isArray(data.services) && data.services.length &&
+            JSON.stringify(state.services) === JSON.stringify(DEFAULT_SERVICES)) {
+            state.services = data.services;
+          }
+          plans.forEach(function (p) {
+            p.id = uid();
+            (p.events || []).forEach(function (ev) { ev.id = uid(); });
+            state.plans.push(p);
+          });
+          state.activeId = state.plans[state.plans.length - 1].id;
+          saveState();
+          renderAll();
+          alert(plans.length + ' Plan/Pläne importiert.');
+        } catch (err) {
+          alert('Import fehlgeschlagen: ' + err.message);
+        }
+        e.target.value = '';
+      };
+      reader.readAsText(file);
+    });
+  }
+
+  /* -------------------------------------------------------------- Startwerte */
+
+  function seedGeneratorDates() {
+    var d = new Date();
+    $('#gen-from').value = toISO(d);
+    var end = new Date(d.getTime());
+    end.setMonth(end.getMonth() + 3);
+    $('#gen-to').value = toISO(end);
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    if (!storageOK) showStorageWarning();
+    // Schreibzugriff früh prüfen, damit die Warnung nicht erst beim Speichern kommt.
+    try {
+      localStorage.setItem(STORAGE_KEY + '.probe', '1');
+      localStorage.removeItem(STORAGE_KEY + '.probe');
+    } catch (e) {
+      storageOK = false;
+      showStorageWarning();
+    }
+    seedGeneratorDates();
+    wire();
+    renderAll();
+  });
+})();
