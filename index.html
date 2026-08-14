@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Miniplan — Ministriergruppen einteilen</title>
+<meta name="description" content="Ministriergruppen reihum auf Gottesdienste einteilen und den fertigen Ministrierplan als PDF herunterladen.">
+<meta name="theme-color" content="#8c2f2f">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='11.5' y='13' width='9' height='17' rx='1.5' fill='%238c2f2f'/><path d='M16 2.5c2.9 4 4.3 5.6 4.3 7.6a4.3 4.3 0 0 1-8.6 0c0-2 1.4-3.6 4.3-7.6z' fill='%23f0a020'/></svg>">
+<style>
+  :root {
+    --ink: #262020;
+    --soft: #7c6e6e;
+    --line: #e8dede;
+    --line-strong: #d8caca;
+    --bg: #f7f3f2;
+    --card: #ffffff;
+    --brand: #8c2f2f;
+    --brand-dark: #742626;
+    --brand-soft: #f2e2e2;
+    --brand-tint: #faf5f5;
+    --warm: #fdf4e8;
+    --warm-line: #e8d3a8;
+    --danger: #b4342b;
+    --flash: #fff3cd;
+    --flash-line: #e0b84a;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(38,32,32,.06), 0 4px 16px rgba(38,32,32,.07);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: 0 0 64px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+
+  /* ------------------------------------------------------------- Kopfbereich */
+
+  header.top {
+    background: var(--brand);
+    color: #fff;
+    padding: 22px 0 20px;
+    margin-bottom: 26px;
+  }
+  header.top h1 {
+    margin: 0 0 4px;
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  header.top p { margin: 0; opacity: .72; font-size: 13.5px; }
+
+  .plan-bar {
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    margin-top: 16px;
+  }
+  .plan-bar select {
+    flex: 1 1 300px; min-width: 220px;
+    background: rgba(255,255,255,.12);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,.28);
+  }
+  .plan-bar select option { color: #1f2933; }
+  .plan-bar button {
+    background: rgba(255,255,255,.14);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,.28);
+  }
+  .plan-bar button:hover { background: rgba(255,255,255,.24); }
+
+  /* ------------------------------------------------------------------ Karten */
+
+  section.card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 20px 22px;
+    margin-bottom: 20px;
+  }
+  section.card > h2 {
+    margin: 0 0 4px;
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: .01em;
+  }
+  section.card > h2 + .hint { margin: 0 0 16px; }
+
+  .hint { color: var(--soft); font-size: 13px; margin: 0 0 14px; }
+
+  /* ---------------------------------------------------------- Formularfelder */
+
+  input, select, button { font: inherit; }
+
+  input[type=text], input[type=date], input[type=time], input[type=number], select {
+    padding: 7px 9px;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    background: #fff;
+    color: var(--ink);
+    min-width: 0;
+  }
+  input:focus, select:focus, button:focus-visible {
+    outline: 2px solid #b5564a;
+    outline-offset: 1px;
+    border-color: #b5564a;
+  }
+
+  button {
+    padding: 7px 13px;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  button:hover { background: var(--brand-tint); }
+  button.primary {
+    background: var(--brand); color: #fff; border-color: var(--brand);
+    font-weight: 600; padding: 10px 20px;
+  }
+  button.primary:hover { background: var(--brand-dark); }
+  button.accent { color: var(--brand); border-color: #e2c4c4; font-weight: 600; }
+  button.accent:hover { background: var(--brand-tint); border-color: var(--brand); }
+  button.danger-text { color: var(--danger); border-color: #e6c6c3; }
+  button.danger-text:hover { background: #fdf1f0; }
+
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field > label { font-size: 12.5px; font-weight: 600; color: var(--soft); }
+  .grid { display: grid; gap: 14px; }
+  .grid-settings { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+
+  .title-preview {
+    margin-top: 16px; padding: 11px 14px;
+    background: var(--brand-soft); border-radius: 8px;
+    font-size: 14px; color: var(--brand);
+  }
+  .title-preview strong { font-weight: 650; }
+
+  /* ------------------------------------------------------- Sonntags-Generator */
+
+  .svc {
+    display: grid;
+    grid-template-columns: auto 132px 100px minmax(120px, 1fr) 84px auto;
+    gap: 10px; align-items: end;
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  .svc:first-child { border-top: none; }
+  .svc.off { opacity: .45; }
+  .svc .check { display: flex; align-items: center; padding-bottom: 8px; }
+  .svc .check input { width: 16px; height: 16px; accent-color: var(--brand); }
+  .svc .del { padding-bottom: 4px; }
+
+  .add-svc {
+    margin-top: 4px; border-style: dashed; color: var(--soft); width: 100%;
+  }
+  .add-svc:hover { color: var(--ink); border-color: var(--soft); }
+
+  #svc-empty { padding: 18px 4px; color: var(--soft); font-size: 13.5px; }
+
+  @media (max-width: 720px) {
+    .svc { grid-template-columns: auto 1fr auto; }
+  }
+
+  .row-actions {
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line);
+  }
+  .status { color: #1d6b3f; font-size: 13px; }
+
+  /* --------------------------------------------------------------- Tabellen */
+
+  .table-scroll { overflow-x: auto; margin: 0 -22px; padding: 0 22px; }
+
+  table { border-collapse: collapse; width: 100%; }
+
+  /* Terminliste */
+  #event-table { font-size: 13.5px; }
+  #event-table th {
+    text-align: left; font-size: 11.5px; font-weight: 650;
+    text-transform: uppercase; letter-spacing: .05em; color: var(--soft);
+    padding: 0 6px 8px; white-space: nowrap;
+    border-bottom: 1px solid var(--line-strong);
+  }
+  #event-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  #event-table tr.special td { background: var(--warm); }
+  #event-table tr.month-band td {
+    background: var(--brand-soft); color: var(--brand);
+    font-weight: 650; font-size: 12px; padding: 6px 8px;
+    text-transform: uppercase; letter-spacing: .05em;
+  }
+  #event-table .i-text { width: 100%; }
+  #event-table .i-date { width: 140px; }
+  #event-table .i-time { width: 92px; }
+  #event-table .i-count { width: 58px; }
+  #event-table .i-mode { width: 100%; }
+  #event-table col.c-loc, #event-table col.c-note { width: 17%; }
+
+  .icon-btn {
+    padding: 2px 7px; line-height: 1.3; border-radius: 6px;
+    color: var(--soft); border-color: transparent; background: transparent;
+  }
+  .icon-btn:hover { background: #f2ebeb; color: var(--ink); }
+  .icon-btn.danger:hover { background: #fdf1f0; color: var(--danger); }
+  .link-btn {
+    border: none; background: none; padding: 2px 4px;
+    color: var(--brand); text-decoration: underline; font-size: 12px; cursor: pointer;
+  }
+  .link-btn:hover { background: none; color: var(--brand-dark); }
+
+  /* Wochentag in der Terminliste */
+  #event-table td.date-cell { white-space: nowrap; }
+  .wd {
+    display: inline-block; width: 26px; margin-right: 6px;
+    font-size: 12px; font-weight: 700; color: var(--soft);
+    text-align: center; vertical-align: middle;
+  }
+  .wd-sun { color: var(--brand); }
+
+  /* Frisch angelegter Termin */
+  @keyframes flashRow {
+    0%, 62% { background: var(--flash); }
+    100% { background: transparent; }
+  }
+  #event-table tr.just-added td {
+    animation: flashRow 6s ease-out forwards;
+    box-shadow: inset 0 1px 0 var(--flash-line), inset 0 -1px 0 var(--flash-line);
+  }
+  #event-table tr.just-added td:first-child {
+    box-shadow: inset 3px 0 0 var(--flash-line),
+                inset 0 1px 0 var(--flash-line), inset 0 -1px 0 var(--flash-line);
+  }
+
+  .assign-cell { white-space: nowrap; }
+  .assign-view { display: inline-flex; align-items: center; gap: 4px; }
+  .group-picker { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+
+  .chip {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 24px; height: 24px; padding: 0 5px;
+    border-radius: 6px; border: 1px solid var(--line-strong);
+    background: #fff; color: var(--soft);
+    font-size: 12.5px; font-weight: 650; cursor: default;
+  }
+  button.chip { cursor: pointer; }
+  .chip-on { background: var(--brand); border-color: var(--brand); color: #fff; }
+
+  .badge {
+    display: inline-block; padding: 3px 9px; border-radius: 20px;
+    font-size: 12px; font-weight: 650;
+  }
+  .badge-all { background: var(--brand); color: #fff; }
+  .badge-leiter { background: var(--warm); color: #8a6417; border: 1px solid var(--warm-line); }
+  .manual-tag {
+    font-size: 10.5px; font-weight: 650; color: #8a6417;
+    background: var(--warm); border: 1px solid var(--warm-line);
+    padding: 2px 6px; border-radius: 5px; text-transform: uppercase; letter-spacing: .04em;
+  }
+  .muted { color: var(--soft); }
+
+  .empty {
+    padding: 28px 12px; text-align: center; color: var(--soft); font-size: 13.5px;
+  }
+
+  /* --------------------------------------------------------------- Vorschau */
+
+  .paper {
+    background: #fff; border: 1px solid var(--line-strong); border-radius: 8px;
+    padding: 26px 24px 20px; margin-top: 4px;
+  }
+  .paper h3 {
+    margin: 0 0 4px; text-align: center;
+    font-size: 22px; font-weight: 700; letter-spacing: -.01em;
+  }
+  .paper .rule { height: 2px; background: var(--brand); margin: 10px 0 16px; }
+
+  #preview-table { font-size: 12.5px; }
+  #preview-table th {
+    background: var(--brand); color: #fff;
+    padding: 7px 6px; font-weight: 650; text-align: left;
+    border-right: 1px solid rgba(255,255,255,.18);
+  }
+  #preview-table th:last-child { border-right: none; }
+  #preview-table th.c-grp { text-align: center; width: 30px; }
+  #preview-table td {
+    padding: 6px; border: 1px solid var(--line);
+  }
+  #preview-table tbody tr:nth-child(even) td { background: var(--brand-tint); }
+  #preview-table tr.pv-month td {
+    background: var(--brand-soft) !important; color: var(--brand);
+    font-weight: 700; font-size: 11.5px;
+    text-transform: uppercase; letter-spacing: .05em;
+  }
+  #preview-table tr.pv-special td { background: var(--warm) !important; }
+  #preview-table td.c-date { font-weight: 650; white-space: nowrap; }
+  #preview-table td.c-time { white-space: nowrap; }
+  #preview-table td.c-grp { text-align: center; color: var(--brand); font-weight: 700; }
+  #preview-table td.c-grp.on { background: #f6e9e9 !important; }
+  #preview-table td.c-span {
+    text-align: center; font-weight: 700; color: var(--brand);
+  }
+  #preview-table td.c-note { color: var(--soft); }
+
+  .legend {
+    margin-top: 12px; font-size: 11.5px; color: var(--soft);
+    display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+
+  /* ----------------------------------------------------------------- Bilanz */
+
+  #tally { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .tally-item {
+    background: #f2f5f8; border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 10px; font-size: 12.5px;
+  }
+  .tally-item strong { font-weight: 650; }
+  #tally-hint { font-size: 12.5px; color: #8a6417; }
+
+  /* ------------------------------------------------------------------ Sonstiges */
+
+  .warning {
+    background: var(--warm); border: 1px solid var(--warm-line);
+    color: #7a5510; border-radius: 8px; padding: 12px 16px;
+    font-size: 13.5px; margin-bottom: 20px;
+  }
+
+  .footer-actions {
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  }
+  .spacer { flex: 1; }
+  .file-label {
+    display: inline-block; padding: 7px 13px;
+    border: 1px solid var(--line-strong); border-radius: 7px;
+    background: #fff; cursor: pointer; font-size: 15px;
+  }
+  .file-label:hover { background: var(--brand-tint); }
+  .file-label input { display: none; }
+
+  /* ------------------------------------------------------------------ Dialog */
+
+  dialog#event-dialog {
+    border: none; border-radius: 12px; padding: 24px 26px 22px;
+    width: min(520px, calc(100vw - 32px));
+    box-shadow: 0 12px 48px rgba(38,32,32,.22);
+    color: var(--ink);
+  }
+  dialog#event-dialog::backdrop { background: rgba(38,32,32,.42); }
+  dialog#event-dialog h2 { margin: 0 0 4px; font-size: 17px; font-weight: 650; }
+  dialog#event-dialog .hint { margin-bottom: 18px; }
+  dialog#event-dialog .field { margin-bottom: 14px; }
+  dialog#event-dialog input, dialog#event-dialog select { width: 100%; }
+
+  .dlg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .dlg-weekday {
+    font-size: 12px; font-weight: 650; color: var(--brand); min-height: 16px;
+  }
+  .dlg-actions {
+    display: flex; justify-content: flex-end; gap: 10px;
+    margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line);
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <h1>Miniplan</h1>
+    <p>Ministriergruppen reihum auf Gottesdienste einteilen und als PDF ausgeben.</p>
+    <div class="plan-bar">
+      <select id="plan-select" aria-label="Plan auswählen"></select>
+      <button id="plan-new" type="button">+ Neuer Plan</button>
+      <button id="plan-duplicate" type="button">Duplizieren</button>
+      <button id="plan-delete" type="button">Löschen</button>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <div class="warning" id="storage-warning" hidden>
+    <strong>Automatisches Speichern ist nicht möglich.</strong>
+    Der Browser erlaubt hier keinen lokalen Speicher. Deine Eingaben gehen beim
+    Schließen der Seite verloren — sichere den Plan über „Sicherung exportieren"
+    ganz unten und lade ihn beim nächsten Mal wieder.
+  </div>
+
+  <!-- ------------------------------------------------------ Plan-Einstellungen -->
+  <section class="card">
+    <h2>Plan-Einstellungen</h2>
+    <p class="hint">Zeitraum für den Titel und die Gruppe, mit der die Reihenfolge fortgesetzt wird.</p>
+
+    <div class="grid grid-settings">
+      <div class="field">
+        <label for="month-from">Von Monat</label>
+        <select id="month-from">
+          <option>Januar</option><option>Februar</option><option>März</option>
+          <option>April</option><option>Mai</option><option>Juni</option>
+          <option>Juli</option><option>August</option><option>September</option>
+          <option>Oktober</option><option>November</option><option>Dezember</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="month-to">Bis Monat</label>
+        <select id="month-to">
+          <option>Januar</option><option>Februar</option><option>März</option>
+          <option>April</option><option>Mai</option><option>Juni</option>
+          <option>Juli</option><option>August</option><option>September</option>
+          <option>Oktober</option><option>November</option><option>Dezember</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="last-group">Welche Gruppe hat zuletzt ministriert?</label>
+        <select id="last-group">
+          <option value="1">Gruppe 1</option><option value="2">Gruppe 2</option>
+          <option value="3">Gruppe 3</option><option value="4">Gruppe 4</option>
+          <option value="5">Gruppe 5</option><option value="6">Gruppe 6</option>
+          <option value="7">Gruppe 7</option><option value="8">Gruppe 8</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="orientation">PDF-Format</label>
+        <select id="orientation">
+          <option value="portrait">Hochformat</option>
+          <option value="landscape">Querformat</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="title-preview">
+      Titel im PDF: <strong id="plan-title-preview">Miniplan</strong>
+    </div>
+  </section>
+
+  <!-- --------------------------------------------------------- Termine anlegen -->
+  <section class="card">
+    <h2>Termine anlegen</h2>
+    <p class="hint">Legt im gewählten Zeitraum jeden Gottesdienst an seinem Wochentag an. Bereits vorhandene Termine werden übersprungen.</p>
+
+    <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(180px,1fr)); margin-bottom: 6px;">
+      <div class="field">
+        <label for="gen-from">Zeitraum von</label>
+        <input type="date" id="gen-from">
+      </div>
+      <div class="field">
+        <label for="gen-to">Zeitraum bis</label>
+        <input type="date" id="gen-to">
+      </div>
+    </div>
+
+    <div id="svc-list"></div>
+
+    <button id="svc-add" type="button" class="add-svc">+ Gottesdienst hinzufügen</button>
+
+    <div class="row-actions">
+      <button id="gen-run" type="button">Termine anlegen</button>
+      <button id="event-add" type="button" class="accent">+ Einzelnen Termin</button>
+      <span class="status" id="gen-status"></span>
+      <span class="spacer"></span>
+      <button id="events-clear" type="button" class="danger-text">Alle Termine löschen</button>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------- Terminliste -->
+  <section class="card">
+    <h2>Termine <span class="muted" style="font-weight:400;">— <span id="event-count">0 Termine</span></span></h2>
+    <p class="hint">Die Einteilung wird laufend neu berechnet. „Alle" und „Leiterrunde" pausieren die Reihenfolge — danach geht es nahtlos weiter.</p>
+
+    <div class="table-scroll">
+      <table id="event-table">
+        <colgroup>
+          <col><col><col class="c-loc"><col><col><col class="c-note"><col><col>
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Datum</th><th>Zeit</th><th>Ort</th><th>Modus</th>
+            <th>Gruppen</th><th>Besonderheiten</th><th>Einteilung</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="event-rows"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="event-empty">
+      Noch keine Termine. Lege oben die Sonntage an oder füge einen einzelnen Termin hinzu.
+    </div>
+  </section>
+
+  <!-- ---------------------------------------------------------------- Vorschau -->
+  <section class="card">
+    <h2>Vorschau</h2>
+    <p class="hint">So wird der Plan im PDF aussehen.</p>
+
+    <div class="paper">
+      <h3 id="preview-title">Miniplan</h3>
+      <div class="rule"></div>
+      <div class="table-scroll" style="margin:0;padding:0;">
+        <table id="preview-table">
+          <thead id="preview-head"></thead>
+          <tbody id="preview-body"></tbody>
+        </table>
+      </div>
+      <div class="empty" id="preview-empty">Noch keine Termine erfasst.</div>
+      <div class="legend">
+        <span>✓ = eingeteilt &nbsp;·&nbsp; Alle = alle Gruppen &nbsp;·&nbsp; Leiterrunde = Leiterrunde ministriert</span>
+      </div>
+    </div>
+
+    <div class="row-actions">
+      <button id="pdf-download" type="button" class="primary">PDF herunterladen</button>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------------------------ Bilanz -->
+  <section class="card">
+    <h2>Einsätze je Gruppe</h2>
+    <p class="hint">Zählt nur Termine im Modus „Reihum".</p>
+    <div id="tally"></div>
+    <div id="tally-hint"></div>
+  </section>
+
+  <!-- --------------------------------------------------------------- Sicherung -->
+  <section class="card">
+    <h2>Sicherung</h2>
+    <p class="hint">
+      Deine Pläne werden nur in <strong>diesem Browser auf diesem Gerät</strong>
+      gespeichert — wer die Seite sonst noch aufruft, sieht seine eigenen Pläne,
+      nicht deine. Zum Weitergeben dient das fertige PDF; für ein Backup oder
+      den Wechsel auf ein anderes Gerät die Sicherungsdatei.
+    </p>
+    <div class="footer-actions">
+      <button id="json-export" type="button">Sicherung exportieren</button>
+      <label class="file-label">
+        Sicherung importieren
+        <input type="file" id="json-import" accept="application/json,.json">
+      </label>
+    </div>
+  </section>
+
+</div>
+
+<!-- ------------------------------------------------- Dialog: Einzelner Termin -->
+<dialog id="event-dialog">
+  <form method="dialog" id="event-form">
+    <h2>Einzelnen Termin anlegen</h2>
+    <p class="hint">Für alles außer der Reihe — Feiertage, Hochfeste, Sondergottesdienste.</p>
+
+    <div class="dlg-grid">
+      <div class="field">
+        <label for="dlg-date">Datum</label>
+        <input type="date" id="dlg-date" required>
+        <span class="dlg-weekday" id="dlg-weekday"></span>
+      </div>
+      <div class="field">
+        <label for="dlg-time">Uhrzeit</label>
+        <input type="time" id="dlg-time" value="09:00" required>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="dlg-loc">Ort</label>
+      <input type="text" id="dlg-loc" placeholder="z.B. St. Johann" list="dlg-locations">
+      <datalist id="dlg-locations"></datalist>
+    </div>
+
+    <div class="dlg-grid">
+      <div class="field">
+        <label for="dlg-mode">Wer ministriert?</label>
+        <select id="dlg-mode">
+          <option value="rotation">Reihum (nächste Gruppen)</option>
+          <option value="all">Alle ministrieren</option>
+          <option value="leiter">Leiterrunde</option>
+        </select>
+      </div>
+      <div class="field" id="dlg-count-field">
+        <label for="dlg-count">Anzahl Gruppen</label>
+        <input type="number" id="dlg-count" value="2" min="1" max="8">
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="dlg-note">Besonderheiten</label>
+      <input type="text" id="dlg-note" placeholder="z.B. Erntedank, Beginn 30 Min früher">
+    </div>
+
+    <div class="dlg-actions">
+      <button type="button" id="dlg-cancel">Abbrechen</button>
+      <button type="button" id="dlg-save" class="primary">Termin hinzufügen</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="logo.js"></script>
+<script src="pdf.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
