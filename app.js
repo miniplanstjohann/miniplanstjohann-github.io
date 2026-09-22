@@ -663,13 +663,13 @@
     var landscape = plan.orientation === 'landscape';
     var pageW = landscape ? 841.89 : 595.28;
     var pageH = landscape ? 595.28 : 841.89;
-    var margin = 36;
+    var margin = 30;
     var usable = pageW - margin * 2;
 
-    var groupW = landscape ? 26 : 21;
-    var dateW = 78, timeW = 38;
+    var groupW = landscape ? 30 : 23;
+    var dateW = 80, timeW = 44;
     var rest = usable - dateW - timeW - groupW * GROUP_COUNT;
-    var locW = Math.round(rest * 0.42);
+    var locW = Math.round(rest * 0.43);
     var noteW = rest - locW;
 
     // Spaltenanfänge
@@ -680,17 +680,17 @@
     var xNote = xGroups + groupW * GROUP_COUNT;
     var xEnd = margin + usable;
 
-    var fsBody = 8.6, fsHead = 8.6, fsMonth = 9;
-    var headH = 22, monthH = 17;
+    var fsBody = 10, fsHead = 10, fsMonth = 10.5;
+    var headH = 27, monthH = 22;
     // Platz für Fußzeile und den Treffpunkt-Hinweis unter der Tabelle.
-    var bottomLimit = pageH - margin - 62;
+    var bottomLimit = pageH - margin - 72;
 
     var doc = new MiniPDF.Doc(pageW, pageH);
     var y = 0;
 
     // Kopfbereich: Logo links im Original, rechts gespiegelt — die beiden
     // schauen sich dadurch über den Titel hinweg an.
-    var logoH = 62;
+    var logoH = 70;
     var logoW = logo ? logoH * (logo.width / logo.height) : 0;
     var logoName = logo ? doc.addImage(logo) : null;
     var ruleY = margin + logoH + 8;
@@ -699,7 +699,7 @@
     // Titelgröße so wählen, dass er zwischen die Logos passt.
     var titleText = planTitle(plan);
     var titleRoom = usable - (logoW + 14) * 2;
-    var titleSize = 17;
+    var titleSize = 19;
     while (titleSize > 10 && MiniPDF.textWidth(titleText, titleSize, true) > titleRoom) {
       titleSize -= 0.5;
     }
@@ -749,8 +749,8 @@
 
     assignments.forEach(function (entry) {
       var ev = entry.event;
-      var noteLines = MiniPDF.wrapText(ev.note, noteW - 12, fsBody, false, 2);
-      var rowH = Math.max(19, 8 + noteLines.length * 11);
+      var noteLines = MiniPDF.wrapText(ev.note, noteW - 12, fsBody, false, 3);
+      var rowH = Math.max(26, 10 + noteLines.length * 13);
 
       var mk = monthKey(ev.date);
       var needsBand = mk && mk !== lastMonth;
@@ -784,7 +784,7 @@
       }
 
       var base = y + rowH / 2 + fsBody * 0.36;
-      var firstLine = noteLines.length > 1 ? y + 13 : base;
+      var firstLine = noteLines.length > 1 ? y + 16 : base;
 
       doc.text(formatDate(ev.date), xDate + 6, base, { size: fsBody, bold: true, color: C.ink });
       doc.text(ev.time, xTime + 6, base, { size: fsBody, color: C.ink });
@@ -797,13 +797,13 @@
       } else {
         for (var g = 1; g <= GROUP_COUNT; g++) {
           if (entry.groups.indexOf(g) >= 0) {
-            doc.check(xGroups + groupW * (g - 1) + groupW / 2, y + rowH / 2, 7.5, C.headBg);
+            doc.check(xGroups + groupW * (g - 1) + groupW / 2, y + rowH / 2, 9, C.headBg);
           }
         }
       }
 
       noteLines.forEach(function (ln, i) {
-        doc.text(ln, xNote + 6, (noteLines.length > 1 ? firstLine + i * 11 : base),
+        doc.text(ln, xNote + 6, (noteLines.length > 1 ? firstLine + i * 13 : base),
           { size: fsBody, color: C.soft });
       });
 
@@ -844,20 +844,20 @@
       doc.line(margin, bottom, xEnd, bottom, C.border, 0.8);
 
       // Treffpunkt-Hinweis, deutlich abgesetzt unter der Tabelle.
-      var noteY = bottom + 26;
-      var noteW2 = MiniPDF.textWidth(LOGO_NOTE, 10.5, true) + 26;
-      doc.rect(pageW / 2 - noteW2 / 2, noteY - 13, noteW2, 21, C.monthBg);
+      var noteY = bottom + 30;
+      var noteW2 = MiniPDF.textWidth(LOGO_NOTE, 12.5, true) + 32;
+      doc.rect(pageW / 2 - noteW2 / 2, noteY - 15.5, noteW2, 25, C.monthBg);
       doc.text(LOGO_NOTE, pageW / 2, noteY + 1.5,
-        { size: 10.5, bold: true, align: 'center', color: C.headBg });
+        { size: 12.5, bold: true, align: 'center', color: C.headBg });
 
       // Fußzeile. Das Häkchen wird gezeichnet, nicht gesetzt — U+2713 gibt es
       // in WinAnsi nicht und würde als "?" erscheinen.
       var fy = pageH - margin + 2;
-      doc.check(margin + 4, fy - 2.6, 6.5, C.soft);
+      doc.check(margin + 4, fy - 2.8, 7.5, C.soft);
       doc.text('= eingeteilt   ·   Alle = alle Gruppen   ·   Leiterrunde = Leiterrunde ministriert',
-        margin + 11, fy, { size: 7.5, color: C.soft });
+        margin + 12.5, fy, { size: 8.5, color: C.soft });
       doc.text('Erstellt am ' + formatToday() + '   ·   Seite ' + (p + 1) + ' von ' + totalPages,
-        xEnd, fy, { size: 7.5, color: C.soft, align: 'right' });
+        xEnd, fy, { size: 8.5, color: C.soft, align: 'right' });
     }
     doc.buf = doc.pages[doc.pages.length - 1];
 
