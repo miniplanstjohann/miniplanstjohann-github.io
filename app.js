@@ -5,6 +5,9 @@
   'use strict';
 
   var GROUP_COUNT = 8;
+  // Bei jeder Aktualisierung erhoehen und in index.html die ?v=-Nummer
+  // der <script>-Zeilen mitziehen.
+  var APP_VERSION = '2';
   var STORAGE_KEY = 'miniplan.v1';
 
   var MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
@@ -1163,6 +1166,8 @@
       storageOK = false;
       showStorageWarning();
     }
+    var vEl = $('#app-version');
+    if (vEl) vEl.textContent = APP_VERSION;
     seedGeneratorDates();
     wire();
     renderAll();
