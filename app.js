@@ -7,8 +7,9 @@
   var GROUP_COUNT = 8;
   // Bei jeder Aktualisierung erhoehen und in index.html die ?v=-Nummer
   // der <script>-Zeilen mitziehen.
-  var APP_VERSION = '3';
+  var APP_VERSION = '4';
   var STORAGE_KEY = 'miniplan.v1';
+  var HILFE_KEY = 'miniplan.hilfe';
 
   var MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
     'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -924,6 +925,12 @@
 
   var sesamVorschlaege = null;
 
+  function sesamHilfeBeschriften() {
+    $('#sesam-help-toggle').textContent = $('#sesam-help').hidden
+      ? 'Wie komme ich an die Termine?'
+      : 'Anleitung ausblenden';
+  }
+
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
   function sesamTrifft(muster, titel) {
@@ -1371,7 +1378,12 @@
     $('#sesam-help-toggle').addEventListener('click', function () {
       var box = $('#sesam-help');
       box.hidden = !box.hidden;
-      if (!box.hidden && !$('#sesam-code').value) $('#sesam-code').value = sesamCodeBauen();
+      sesamHilfeBeschriften();
+      // Zustand je Browser merken: Felix klappt sie weg, neue Leiter
+      // bekommen sie beim ersten Besuch zu sehen.
+      try {
+        localStorage.setItem(HILFE_KEY, box.hidden ? 'zu' : 'auf');
+      } catch (err) { /* Privater Modus: dann eben nicht merken. */ }
     });
 
     $('#sesam-code-copy').addEventListener('click', function () {
@@ -1472,6 +1484,14 @@
     }
     var vEl = $('#app-version');
     if (vEl) vEl.textContent = APP_VERSION;
+
+    // Anleitung steht offen, bis sie jemand wegklappt.
+    try {
+      if (localStorage.getItem(HILFE_KEY) === 'zu') $('#sesam-help').hidden = true;
+    } catch (err) { /* Privater Modus: dann eben offen lassen. */ }
+    sesamHilfeBeschriften();
+    $('#sesam-code').value = sesamCodeBauen();
+
     seedGeneratorDates();
     wire();
     renderAll();
