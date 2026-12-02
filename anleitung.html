@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Miniplan — Termine aus Sesam holen</title>
+<meta name="description" content="Schritt-für-Schritt-Anleitung zum Mitschauen: wie man die Gottesdienste aus dem Sesam-Pfarrkalender in den Miniplan übernimmt.">
+<meta name="theme-color" content="#8c2f2f">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='11.5' y='13' width='9' height='17' rx='1.5' fill='%238c2f2f'/><path d='M16 2.5c2.9 4 4.3 5.6 4.3 7.6a4.3 4.3 0 0 1-8.6 0c0-2 1.4-3.6 4.3-7.6z' fill='%23f0a020'/></svg>">
+<style>
+  /* Die Farben und Schriften sind dieselben wie in der App, damit die
+     Anleitung nicht nach einer fremden Seite aussieht. */
+  :root {
+    --ink: #262020;
+    --soft: #7c6e6e;
+    --line: #e8dede;
+    --line-strong: #d8caca;
+    --bg: #f7f3f2;
+    --card: #ffffff;
+    --brand: #8c2f2f;
+    --brand-dark: #742626;
+    --brand-soft: #f2e2e2;
+    --brand-tint: #faf5f5;
+    --warm: #fdf4e8;
+    --warm-line: #e8d3a8;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(38,32,32,.06), 0 4px 16px rgba(38,32,32,.07);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    padding: 0 0 56px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  header {
+    background: var(--brand);
+    color: #fff;
+    padding: 22px 16px 20px;
+  }
+  header .innen { max-width: 760px; margin: 0 auto; }
+  header h1 { margin: 0 0 4px; font-size: 21px; font-weight: 650; letter-spacing: -.01em; }
+  header p { margin: 0; font-size: 14px; opacity: .85; }
+  header a { color: #fff; }
+
+  main { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 16px;
+    margin-top: 16px;
+  }
+  .card h2 { margin: 0 0 10px; font-size: 16px; font-weight: 650; }
+  .hint { color: var(--soft); font-size: 13px; }
+
+  /* ------------------------------------------------------- Abspielfenster */
+
+  .player { padding: 12px; }
+
+  .rahmen {
+    position: relative;
+    width: 100%;
+    /* Die Buehne ist innen immer 640x400 gross und wird per JS passend
+       verkleinert. So bleiben alle Groessenverhaeltnisse gleich, auch
+       auf dem Handy. */
+    overflow: hidden;
+    border-radius: 8px;
+    background: var(--brand-tint);
+    border: 1px solid var(--line);
+  }
+  .buehne {
+    position: absolute;
+    top: 0; left: 0;
+    width: 640px;
+    height: 400px;
+    transform-origin: 0 0;
+  }
+
+  .szene { position: absolute; inset: 0; display: none; }
+  .szene.aktiv { display: block; }
+
+  .pausiert .buehne *, .pausiert .leiste-fuell { animation-play-state: paused !important; }
+
+  /* Steuerung */
+  .steuerung { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+  .steuerung button {
+    font: inherit;
+    font-size: 13px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--line-strong);
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .steuerung button:hover { border-color: var(--brand); color: var(--brand); }
+  #abspielen { min-width: 84px; }
+
+  .punkte { display: flex; gap: 5px; flex: 1; }
+  .punkte button {
+    flex: 1;
+    height: 6px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: var(--line-strong);
+    position: relative;
+    overflow: hidden;
+  }
+  .punkte button:hover { background: var(--soft); }
+  .punkte button.erledigt { background: var(--brand-soft); }
+  .leiste-fuell {
+    position: absolute;
+    inset: 0;
+    width: 0;
+    background: var(--brand);
+    border-radius: 3px;
+  }
+  .punkte button.jetzt .leiste-fuell { animation: fuellen linear both; }
+  @keyframes fuellen { from { width: 0; } to { width: 100%; } }
+
+  .bildtext { margin: 12px 2px 0; }
+  .bildtext strong { display: block; font-size: 15px; }
+  .bildtext span { color: var(--soft); font-size: 13px; }
+  .zaehler { color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+  /* ------------------------------------------------------- Attrappen (Mock) */
+
+  .fenster {
+    position: absolute;
+    left: 28px; right: 28px; top: 26px; bottom: 26px;
+    background: #fff;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    box-shadow: 0 6px 24px rgba(38,32,32,.12);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .titelbar {
+    height: 30px;
+    flex: none;
+    background: #f1ecec;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0 9px;
+  }
+  .punkt { width: 9px; height: 9px; border-radius: 50%; background: var(--line-strong); flex: none; }
+  .adresse {
+    flex: 1;
+    margin-left: 8px;
+    height: 19px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 10px;
+    color: var(--soft);
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .lzleiste {
+    flex: none;
+    height: 0;
+    background: #faf7f7;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 9px;
+    overflow: hidden;
+  }
+  .lzleiste.offen { height: 26px; }
+  .szene.aktiv .lzleiste.klappt { animation: aufklappen .5s both; }
+  @keyframes aufklappen { from { height: 0; } to { height: 26px; } }
+  .lz {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: var(--soft);
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 2px 6px;
+    white-space: nowrap;
+  }
+  .lz.unser { color: var(--brand); border-color: var(--brand-soft); background: var(--brand-tint); font-weight: 600; }
+  .inhalt { flex: 1; padding: 14px; overflow: hidden; position: relative; }
+
+  /* Nachgebaute Karte aus der App */
+  .mkarte {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    padding: 11px;
+  }
+  .mkarte h4 { margin: 0 0 7px; font-size: 13px; font-weight: 650; }
+  .mfeld {
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 7px 8px;
+    font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--soft);
+    background: var(--brand-tint);
+    min-height: 34px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .mfeld.leer { background: #fff; color: #b6a8a8; }
+  .mknopf {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 7px;
+    background: var(--brand);
+    color: #fff;
+    margin-top: 9px;
+  }
+  .mknopf.still { background: #fff; color: var(--ink); border: 1px solid var(--line-strong); font-weight: 500; }
+  .mstatus { font-size: 11px; color: var(--brand); margin-left: 8px; font-weight: 600; }
+
+  /* Kalender-Attrappe */
+  .kal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+  .kal div {
+    height: 42px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font-size: 8px;
+    color: var(--soft);
+    padding: 2px 3px;
+    overflow: hidden;
+  }
+  .kal div b { display: block; font-size: 9px; color: var(--ink); font-weight: 600; }
+  .kal div i { display: block; background: var(--brand-soft); color: var(--brand-dark); border-radius: 2px; padding: 0 2px; margin-top: 1px; font-style: normal; white-space: nowrap; }
+  .kaltitel { font-size: 11px; font-weight: 650; margin: 0 0 7px; display: flex; gap: 8px; align-items: center; }
+  .kaltitel span { font-weight: 400; color: var(--soft); }
+
+  /* Kontextmenue und Dialoge */
+  .menue {
+    position: absolute;
+    background: #fff;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    box-shadow: 0 8px 24px rgba(38,32,32,.18);
+    padding: 4px;
+    font-size: 11px;
+    min-width: 150px;
+  }
+  .menue p { margin: 0; padding: 4px 8px; border-radius: 4px; color: var(--ink); }
+  .menue p.hervor { background: var(--brand); color: #fff; font-weight: 600; }
+  .menue p.grau { color: #b6a8a8; }
+
+  .dialog {
+    position: absolute;
+    left: 50%;
+    top: 46%;
+    transform: translate(-50%, -50%);
+    width: 330px;
+    background: #fff;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    box-shadow: 0 14px 40px rgba(38,32,32,.22);
+    padding: 12px;
+    font-size: 11px;
+  }
+  .dialog h5 { margin: 0 0 9px; font-size: 12px; font-weight: 650; }
+  .dzeile { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
+  .dzeile label { width: 56px; color: var(--soft); flex: none; }
+  .dzeile .dinput {
+    flex: 1;
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    padding: 4px 6px;
+    background: #fff;
+    overflow: hidden;
+    white-space: nowrap;
+    min-height: 23px;
+  }
+  .dzeile .dinput.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; color: var(--soft); }
+  .dknoepfe { display: flex; justify-content: flex-end; gap: 7px; margin-top: 4px; }
+
+  /* Vorschlagsliste */
+  .liste { font-size: 10px; }
+  .lgruppe { margin-bottom: 5px; }
+  .lgruppe h5 { margin: 0 0 3px; font-size: 11px; font-weight: 650; }
+  .lgruppe > p { margin: 0 0 4px; font-size: 9px; color: var(--soft); }
+  .lzeile { display: flex; align-items: center; gap: 7px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+  .lzeile .kasten {
+    width: 12px; height: 12px; flex: none;
+    border: 1px solid var(--line-strong);
+    border-radius: 3px;
+    background: #fff;
+    position: relative;
+  }
+  .lzeile .kasten.an { background: var(--brand); border-color: var(--brand); }
+  /* Dieser Haken wird waehrend der Szene gesetzt, passend zum Mausklick. */
+  .szene.aktiv .lzeile .kasten.spaet { animation: haken-setzen .2s 3.5s both; }
+  @keyframes haken-setzen { to { background: var(--brand); border-color: var(--brand); } }
+  .lzeile .kasten.spaet::after {
+    content: "";
+    position: absolute;
+    left: 3px; top: 1px;
+    width: 4px; height: 7px;
+    border: solid #fff;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(40deg);
+    opacity: 0;
+  }
+  .szene.aktiv .lzeile .kasten.spaet::after { animation: nur-ein .2s 3.6s both; }
+  .lzeile .kasten.an::after {
+    content: "";
+    position: absolute;
+    left: 3px; top: 1px;
+    width: 4px; height: 7px;
+    border: solid #fff;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(40deg);
+  }
+  .lzeile .tag { width: 108px; flex: none; color: var(--soft); }
+  .lzeile .zeit { width: 34px; flex: none; }
+  .lzeile .ort { width: 74px; flex: none; }
+  .lzeile .titel { flex: 1; overflow: hidden; white-space: nowrap; }
+
+  .toast {
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    background: var(--ink);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 7px 13px;
+    border-radius: 20px;
+    white-space: nowrap;
+  }
+
+  /* Tastenhinweis */
+  .taste {
+    position: absolute;
+    left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--ink);
+    color: #fff;
+    border-radius: 10px;
+    padding: 10px 16px;
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: .04em;
+    box-shadow: 0 10px 30px rgba(38,32,32,.3);
+  }
+  .taste small { display: block; font-size: 10px; font-weight: 400; opacity: .75; letter-spacing: 0; margin-top: 3px; }
+
+  /* Mauszeiger */
+  .zeiger {
+    position: absolute;
+    left: 0; top: 0;
+    width: 15px; height: 21px;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 5;
+  }
+  .szene.aktiv .zeiger {
+    animation: zeiger-weg var(--zd, 1.4s) var(--zdelay, .4s) both;
+  }
+  @keyframes zeiger-weg {
+    0%   { opacity: 0; transform: translate(var(--x1), var(--y1)); }
+    12%  { opacity: 1; transform: translate(var(--x1), var(--y1)); }
+    100% { opacity: 1; transform: translate(var(--x2), var(--y2)); }
+  }
+  /* Zeiger mit zwei Zielen: erst anhaken, dann uebernehmen. */
+  .szene.aktiv .zeiger.zwei { animation: zeiger-weg2 var(--zd, 5s) var(--zdelay, .4s) both; }
+  @keyframes zeiger-weg2 {
+    0%   { opacity: 0; transform: translate(var(--x1), var(--y1)); }
+    8%   { opacity: 1; transform: translate(var(--x1), var(--y1)); }
+    29%  { opacity: 1; transform: translate(var(--x2), var(--y2)); }
+    70%  { opacity: 1; transform: translate(var(--x2), var(--y2)); }
+    100% { opacity: 1; transform: translate(var(--x3), var(--y3)); }
+  }
+
+  .klick {
+    position: absolute;
+    width: 26px; height: 26px;
+    margin: -13px 0 0 -13px;
+    border-radius: 50%;
+    border: 2px solid var(--brand);
+    opacity: 0;
+    z-index: 4;
+  }
+  .szene.aktiv .klick { animation: klopfen .6s var(--kdelay, 1.8s) both; }
+  @keyframes klopfen {
+    from { opacity: .9; transform: scale(.3); }
+    to   { opacity: 0; transform: scale(1.5); }
+  }
+
+  /* Ueberblick-Szene */
+  .fluss { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .fkasten {
+    width: 150px;
+    background: #fff;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    padding: 16px 12px;
+    text-align: center;
+  }
+  .fkasten .fsym { font-size: 26px; display: block; margin-bottom: 6px; }
+  .fkasten strong { display: block; font-size: 14px; }
+  .fkasten small { color: var(--soft); font-size: 11px; }
+  .fpfeil { color: var(--brand); font-size: 20px; }
+
+  /* Gemeinsame Einblendung */
+  .anim { opacity: 0; }
+  .szene.aktiv .anim { animation: einblenden .5s both; }
+  @keyframes einblenden { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+  /* Dialoge, Toast und Tastenhinweis sind ueber transform zentriert.
+     Fuer sie darf die Einblendung das transform nicht anfassen,
+     sonst springen sie beim Erscheinen aus der Mitte. */
+  .szene.aktiv .dialog.anim,
+  .szene.aktiv .toast.anim,
+  .szene.aktiv .taste.anim { animation-name: nur-ein; }
+  @keyframes nur-ein { from { opacity: 0; } to { opacity: 1; } }
+
+  .getippt {
+    display: inline-block;
+    overflow: hidden;
+    white-space: nowrap;
+    vertical-align: bottom;
+    width: 0;
+  }
+  .szene.aktiv .getippt { animation: tippen var(--td, 1.2s) steps(20, end) both; }
+  @keyframes tippen { from { width: 0; } to { width: var(--ch); } }
+
+  /* Mitlesen-Liste */
+  .mitlesen ol { margin: 6px 0 0; padding-left: 20px; }
+  .mitlesen li { margin: 5px 0; }
+  .mitlesen li.jetzt { background: var(--warm); border-radius: 4px; }
+  .mitlesen h3 { margin: 14px 0 0; font-size: 13px; font-weight: 650; }
+  .mitlesen h3:first-child { margin-top: 0; }
+
+  footer { max-width: 760px; margin: 18px auto 0; padding: 0 16px; color: var(--soft); font-size: 13px; }
+  a { color: var(--brand); }
+
+  @media (max-width: 520px) {
+    .steuerung { flex-wrap: wrap; }
+    .punkte { order: 3; width: 100%; flex-basis: 100%; }
+  }
+
+  /* Wer Animationen abgeschaltet hat, sieht jedes Bild sofort fertig. */
+  @media (prefers-reduced-motion: reduce) {
+    .szene.aktiv .anim, .szene.aktiv .zeiger { animation: none !important; opacity: 1 !important; transform: none !important; }
+    .szene.aktiv .klick { animation: none !important; opacity: 0 !important; }
+    .szene.aktiv .getippt { animation: none !important; width: var(--ch) !important; }
+    .szene.aktiv .lzleiste.klappt { animation: none !important; height: 26px !important; }
+    .punkte button.jetzt .leiste-fuell { animation: none !important; width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="innen">
+    <h1>Termine aus Sesam in den Miniplan</h1>
+    <p>Läuft von selbst durch — Schritt für Schritt, etwa eine Minute. <a href="index.html">Zur App</a></p>
+  </div>
+</header>
+
+<main>
+
+  <section class="card player">
+    <div class="rahmen" id="rahmen">
+      <div class="buehne" id="buehne">
+
+        <!-- 1 ------------------------------------------------- Ueberblick -->
+        <div class="szene" data-dauer="6000">
+          <div class="fluss">
+            <div class="fkasten anim" style="animation-delay:.2s">
+              <span class="fsym">&#128197;</span>
+              <strong>Sesam</strong>
+              <small>der Pfarrkalender</small>
+            </div>
+            <div class="fpfeil anim" style="animation-delay:1.1s">&#10230;</div>
+            <div class="fkasten anim" style="animation-delay:1.4s">
+              <span class="fsym">&#128278;</span>
+              <strong>Lesezeichen</strong>
+              <small>holt die Termine heraus</small>
+            </div>
+            <div class="fpfeil anim" style="animation-delay:2.3s">&#10230;</div>
+            <div class="fkasten anim" style="animation-delay:2.6s">
+              <span class="fsym">&#128203;</span>
+              <strong>Miniplan</strong>
+              <small>einfügen und auswerten</small>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2 ------------------------------------ Lesezeichenleiste zeigen -->
+        <div class="szene" data-dauer="5500">
+          <div class="fenster">
+            <div class="titelbar">
+              <span class="punkt"></span><span class="punkt"></span><span class="punkt"></span>
+              <span class="adresse">miniplanstjohann.github.io</span>
+            </div>
+            <div class="lzleiste klappt" style="animation-delay:2.2s">
+              <span class="lz anim" style="animation-delay:2.6s">Pfarrbüro</span>
+              <span class="lz anim" style="animation-delay:2.7s">Sesam</span>
+              <span class="lz anim" style="animation-delay:2.8s">Miniplan</span>
+            </div>
+            <div class="inhalt">
+              <div class="mkarte anim" style="animation-delay:.3s">
+                <h4>Aus Sesam übernehmen</h4>
+                <div class="mfeld leer">Hier den Export aus Sesam einfügen …</div>
+              </div>
+            </div>
+          </div>
+          <div class="taste anim" style="animation-delay:.9s">
+            &#8984; &#8679; B
+            <small>Lesezeichenleiste ein- und ausblenden</small>
+          </div>
+        </div>
+
+        <!-- 3 ---------------------------------------------- Code kopieren -->
+        <div class="szene" data-dauer="6500">
+          <div class="fenster">
+            <div class="titelbar">
+              <span class="punkt"></span><span class="punkt"></span><span class="punkt"></span>
+              <span class="adresse">miniplanstjohann.github.io</span>
+            </div>
+            <div class="lzleiste offen">
+              <span class="lz">Pfarrbüro</span><span class="lz">Sesam</span><span class="lz">Miniplan</span>
+            </div>
+            <div class="inhalt">
+              <div class="mkarte anim" style="animation-delay:.2s">
+                <h4>Einmal einrichten</h4>
+                <div class="mfeld">javascript:(function()%7Bvar%20e%3Ddocument…</div>
+                <span class="mknopf still">Code kopieren</span>
+                <span class="mstatus anim" style="animation-delay:3.4s">Kopiert!</span>
+              </div>
+            </div>
+          </div>
+          <span class="klick" style="left:105px; top:193px; --kdelay:3.1s"></span>
+          <svg class="zeiger" viewBox="0 0 15 21" style="--x1:250px; --y1:330px; --x2:100px; --y2:188px; --zd:1.6s; --zdelay:1.4s">
+            <path d="M1 1l12 11-5 1 3 6-3 1-3-6-4 3z" fill="#262020" stroke="#fff" stroke-width="1.2"/>
+          </svg>
+        </div>
+
+        <!-- 4 -------------------------------------- Lesezeichen einrichten -->
+        <div class="szene" data-dauer="9500">
+          <div class="fenster">
+            <div class="titelbar">
+              <span class="punkt"></span><span class="punkt"></span><span class="punkt"></span>
+              <span class="adresse">miniplanstjohann.github.io</span>
+            </div>
+            <div class="lzleiste offen">
+              <span class="lz">Pfarrbüro</span><span class="lz">Sesam</span><span class="lz">Miniplan</span>
+              <span class="lz unser anim" style="animation-delay:8.3s">&#128278; Sesam &#8594; Miniplan</span>
+            </div>
+            <div class="inhalt">
+              <div class="menue anim" style="left:120px; top:4px; animation-delay:.9s">
+                <p class="hervor">Seite hinzufügen …</p>
+                <p>Ordner hinzufügen …</p>
+                <p class="grau">Lesezeichenverwaltung</p>
+              </div>
+              <div class="dialog anim" style="animation-delay:2.8s">
+                <h5>Lesezeichen bearbeiten</h5>
+                <div class="dzeile">
+                  <label>Name</label>
+                  <div class="dinput"><span class="getippt" style="--ch:15ch; --td:1s; animation-delay:3.4s">Sesam &#8594; Miniplan</span></div>
+                </div>
+                <div class="dzeile">
+                  <label>Adresse</label>
+                  <div class="dinput mono"><span class="getippt" style="--ch:30ch; --td:1.6s; animation-delay:4.8s">javascript:(function()%7Bvar%20e%3D…</span></div>
+                </div>
+                <div class="dknoepfe">
+                  <span class="mknopf still" style="margin:0">Abbrechen</span>
+                  <span class="mknopf" style="margin:0">Speichern</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <span class="klick" style="left:434px; top:263px; --kdelay:7.6s"></span>
+          <svg class="zeiger" viewBox="0 0 15 21" style="--x1:300px; --y1:360px; --x2:429px; --y2:258px; --zd:1.2s; --zdelay:6.4s">
+            <path d="M1 1l12 11-5 1 3 6-3 1-3-6-4 3z" fill="#262020" stroke="#fff" stroke-width="1.2"/>
+          </svg>
+        </div>
+
+        <!-- 5 ------------------------------------------- Sesam oeffnen -->
+        <div class="szene" data-dauer="6000">
+          <div class="fenster">
+            <div class="titelbar">
+              <span class="punkt"></span><span class="punkt"></span><span class="punkt"></span>
+              <span class="adresse">sesam.edith-cms.de/sesam/edith/elem/3578</span>
+            </div>
+            <div class="lzleiste offen">
+              <span class="lz">Pfarrbüro</span><span class="lz">Sesam</span><span class="lz">Miniplan</span>
+              <span class="lz unser">&#128278; Sesam &#8594; Miniplan</span>
+            </div>
+            <div class="inhalt">
+              <p class="kaltitel anim" style="animation-delay:.3s">Dezember 2026 <span>Monatsansicht</span></p>
+              <div class="kal anim" style="animation-delay:.7s">
+                <div><b>29</b></div>
+                <div><b>30</b><i>18:00 Rorate</i></div>
+                <div><b>1</b></div>
+                <div><b>2</b><i>19:00 Beichte</i></div>
+                <div><b>3</b></div>
+                <div><b>4</b></div>
+                <div><b>5</b><i>18:30 Gorheim</i></div>
+                <div><b>6</b><i>9:00 St. Johann</i><i>18:30 Gorheim</i></div>
+                <div><b>7</b></div>
+                <div><b>8</b><i>9:00 Hochfest</i></div>
+                <div><b>9</b></div>
+                <div><b>10</b></div>
+                <div><b>11</b></div>
+                <div><b>12</b></div>
+                <div><b>13</b><i>9:00 St. Johann</i><i>18:30 Gorheim</i></div>
+                <div><b>14</b></div>
+                <div><b>15</b></div>
+                <div><b>16</b><i>5:45 Rorate</i></div>
+                <div><b>17</b></div>
+                <div><b>18</b></div>
+                <div><b>19</b></div>
+                <div><b>20</b><i>9:00 St. Johann</i><i>18:30 Gorheim</i></div>
+                <div><b>21</b></div>
+                <div><b>22</b></div>
+                <div><b>23</b></div>
+                <div><b>24</b><i>16:00 Krippenfeier</i><i>22:00 Christmette</i></div>
+                <div><b>25</b><i>10:30 Weihnachten</i></div>
+                <div><b>26</b><i>9:00 St. Stephan</i></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6 ------------------------------- Lesezeichen klicken, Zeitraum -->
+        <div class="szene" data-dauer="9000">
+          <div class="fenster">
+            <div class="titelbar">
+              <span class="punkt"></span><span class="punkt"></span><span class="punkt"></span>
+              <span class="adresse">sesam.edith-cms.de/sesam/edith/elem/3578</span>
+            </div>
+            <div class="lzleiste offen">
+              <span class="lz">Pfarrbüro</span><span class="lz">Sesam</span><span class="lz">Miniplan</span>
+              <span class="lz unser">&#128278; Sesam &#8594; Miniplan</span>
+            </div>
+            <div class="inhalt">
+              <p class="kaltitel">Dezember 2026 <span>Monatsansicht</span></p>
+              <div class="kal">
+                <div><b>29</b></div><div><b>30</b><i>18:00 Rorate</i></div><div><b>1</b></div>
+                <div><b>2</b></div><div><b>3</b></div><div><b>4</b></div>
+                <div><b>5</b><i>18:30 Gorheim</i></div>
+                <div><b>6</b><i>9:00 St. Johann</i></div><div><b>7</b></div><div><b>8</b></div>
+                <div><b>9</b></div><div><b>10</b></div><div><b>11</b></div><div><b>12</b></div>
+              </div>
+              <div class="dialog anim" style="animation-delay:2.2s">
+                <h5>Von wann an? (TT.MM.JJJJ)</h5>
+                <div class="dzeile">
+                  <div class="dinput mono"><span class="getippt" style="--ch:11ch; --td:.9s; animation-delay:2.8s">01.12.2026</span></div>
+                </div>
+                <div class="dknoepfe"><span class="mknopf" style="margin:0">OK</span></div>
+              </div>
+              <div class="dialog anim" style="animation-delay:4.4s">
+                <h5>Bis wann? (TT.MM.JJJJ)</h5>
+                <div class="dzeile">
+                  <div class="dinput mono"><span class="getippt" style="--ch:11ch; --td:.9s; animation-delay:5s">28.02.2027</span></div>
+                </div>
+                <div class="dknoepfe"><span class="mknopf" style="margin:0">OK</span></div>
+              </div>
+            </div>
+          </div>
+          <div class="toast anim" style="animation-delay:6.8s">&#10003; 63 Termine liegen in der Zwischenablage</div>
+          <span class="klick" style="left:279px; top:69px; --kdelay:1.7s"></span>
+          <svg class="zeiger" viewBox="0 0 15 21" style="--x1:320px; --y1:250px; --x2:274px; --y2:64px; --zd:1.3s; --zdelay:.3s">
+            <path d="M1 1l12 11-5 1 3 6-3 1-3-6-4 3z" fill="#262020" stroke="#fff" stroke-width="1.2"/>
+          </svg>
+        </div>
+
+        <!-- 7 ------------------------------------- Einfuegen und auswerten -->
+        <div class="szene" data-dauer="7500">
+          <div class="fenster">
+            <div class="titelbar">
+              <span class="punkt"></span><span class="punkt"></span><span class="punkt"></span>
+              <span class="adresse">miniplanstjohann.github.io</span>
+            </div>
+            <div class="lzleiste offen">
+              <span class="lz">Pfarrbüro</span><span class="lz">Sesam</span><span class="lz">Miniplan</span>
+              <span class="lz unser">&#128278; Sesam &#8594; Miniplan</span>
+            </div>
+            <div class="inhalt">
+              <div class="mkarte anim" style="animation-delay:.2s">
+                <h4>Aus Sesam übernehmen</h4>
+                <div class="mfeld"><span class="getippt" style="--ch:48ch; --td:2s; animation-delay:1.2s">{"miniplanImport":1,"termine":[{"datum":"2026-12-06",…</span></div>
+                <span class="mknopf">Auswerten</span>
+                <span class="mknopf still">Zurücksetzen</span>
+                <span class="mstatus anim" style="animation-delay:6.3s">63 Termine gelesen</span>
+              </div>
+            </div>
+          </div>
+          <span class="klick" style="left:94px; top:193px; --kdelay:6s"></span>
+          <svg class="zeiger" viewBox="0 0 15 21" style="--x1:300px; --y1:340px; --x2:89px; --y2:188px; --zd:1.3s; --zdelay:4.4s">
+            <path d="M1 1l12 11-5 1 3 6-3 1-3-6-4 3z" fill="#262020" stroke="#fff" stroke-width="1.2"/>
+          </svg>
+        </div>
+
+        <!-- 8 ------------------------------------- Auswaehlen, uebernehmen -->
+        <div class="szene" data-dauer="9500">
+          <div class="fenster">
+            <div class="titelbar">
+              <span class="punkt"></span><span class="punkt"></span><span class="punkt"></span>
+              <span class="adresse">miniplanstjohann.github.io</span>
+            </div>
+            <div class="lzleiste offen">
+              <span class="lz">Pfarrbüro</span><span class="lz">Sesam</span><span class="lz">Miniplan</span>
+              <span class="lz unser">&#128278; Sesam &#8594; Miniplan</span>
+            </div>
+            <div class="inhalt liste">
+              <div class="lgruppe anim" style="animation-delay:.2s">
+                <h5>Vorgeschlagen</h5>
+                <p>Regelmäßige Gottesdienste und Hochfeste — schon angehakt.</p>
+                <div class="lzeile"><span class="kasten an"></span><span class="tag">So, 06.12.2026</span><span class="zeit">9:00</span><span class="ort">St. Johann</span><span class="titel">Eucharistiefeier</span></div>
+                <div class="lzeile"><span class="kasten an"></span><span class="tag">So, 06.12.2026</span><span class="zeit">18:30</span><span class="ort">Gorheim</span><span class="titel">Eucharistiefeier</span></div>
+                <div class="lzeile"><span class="kasten an"></span><span class="tag">Do, 24.12.2026</span><span class="zeit">22:00</span><span class="ort">St. Johann</span><span class="titel">Christmette</span></div>
+                <div class="lzeile"><span class="kasten an"></span><span class="tag">Fr, 25.12.2026</span><span class="zeit">10:30</span><span class="ort">St. Johann</span><span class="titel">Hochfest der Geburt des Herrn</span></div>
+              </div>
+              <div class="lgruppe anim" style="animation-delay:1.1s">
+                <h5>Weitere Gottesdienste</h5>
+                <p>Zum Anhaken, falls doch ministriert wird.</p>
+                <div class="lzeile"><span class="kasten"></span><span class="tag">Mi, 16.12.2026</span><span class="zeit">5:45</span><span class="ort">St. Johann</span><span class="titel">Rorate</span></div>
+                <div class="lzeile"><span class="kasten spaet" id="hakt"></span><span class="tag">Do, 31.12.2026</span><span class="zeit">17:00</span><span class="ort">St. Johann</span><span class="titel">Jahresabschluss</span></div>
+              </div>
+              <div class="lgruppe anim" style="animation-delay:1.8s">
+                <h5 style="color:var(--soft)">&#9656; Ausgeblendet (48)</h5>
+              </div>
+              <div class="anim" style="animation-delay:2.1s">
+                <span class="mknopf" id="uebernehmen" style="margin-top:2px">5 Termine übernehmen</span>
+                <span class="mstatus anim" style="animation-delay:7.5s">&#10003; übernommen</span>
+              </div>
+            </div>
+          </div>
+          <span class="klick" style="left:49px; top:286px; --kdelay:3.4s"></span>
+          <span class="klick" style="left:116px; top:338px; --kdelay:7.1s"></span>
+          <svg class="zeiger zwei" viewBox="0 0 15 21" style="--x1:320px; --y1:380px; --x2:44px; --y2:281px; --x3:111px; --y3:333px; --zd:5.2s; --zdelay:1.9s">
+            <path d="M1 1l12 11-5 1 3 6-3 1-3-6-4 3z" fill="#262020" stroke="#fff" stroke-width="1.2"/>
+          </svg>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="steuerung">
+      <button id="zurueck" type="button" title="Vorheriger Schritt">&#8592;</button>
+      <button id="abspielen" type="button">Pause</button>
+      <button id="vor" type="button" title="Nächster Schritt">&#8594;</button>
+      <div class="punkte" id="punkte"></div>
+      <span class="zaehler" id="zaehler">1/8</span>
+    </div>
+
+    <p class="bildtext" id="bildtext"><strong></strong><span></span></p>
+  </section>
+
+  <section class="card mitlesen">
+    <h2>Zum Mitlesen</h2>
+
+    <h3>Einmal einrichten</h3>
+    <ol>
+      <li>Lesezeichenleiste einblenden — <strong>Cmd+Shift+B</strong> (Windows: <strong>Strg+Shift+B</strong>)</li>
+      <li>In der App unter „Aus Sesam übernehmen" auf <strong>Code kopieren</strong></li>
+      <li>Rechtsklick auf die Lesezeichenleiste → <strong>Seite hinzufügen</strong></li>
+      <li>Name: <strong>Sesam &rarr; Miniplan</strong>, als Adresse den kopierten Code einfügen, speichern</li>
+    </ol>
+
+    <h3>Jedes Mal</h3>
+    <ol>
+      <li>In Sesam den <strong>Gottesdienstkalender</strong> öffnen</li>
+      <li>Auf das Lesezeichen <strong>Sesam &rarr; Miniplan</strong> klicken</li>
+      <li>Zeitraum eingeben — die Termine landen in der Zwischenablage</li>
+      <li>In der App ins große Feld <strong>einfügen</strong> und auf <strong>Auswerten</strong></li>
+      <li>Haken prüfen und auf <strong>Übernehmen</strong></li>
+    </ol>
+
+    <p class="hint" style="margin-top:14px;">
+      Ohne eigenen Sesam-Zugang geht es auch: Den Export von jemandem schicken
+      lassen, der ihn hat, und hier genauso einfügen. Nach dem Übernehmen lässt
+      sich in der Terminliste alles ändern — Treffpunkt, Bemerkungen, Gruppen —
+      und Termine lassen sich ergänzen oder löschen.
+    </p>
+  </section>
+
+</main>
+
+<footer>
+  <a href="index.html">&#8592; Zurück zum Miniplan</a>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  /* Die Texte unter dem Bild. Reihenfolge wie die Szenen im HTML. */
+  var TEXTE = [
+    ['So läuft es ab',              'Sesam gibt die Termine nicht an fremde Seiten weiter. Ein Lesezeichen holt sie dort heraus, wo du angemeldet bist.'],
+    ['Lesezeichenleiste zeigen',    'Mit Cmd+Shift+B einblenden — dort kommt das Lesezeichen später hin.'],
+    ['Code kopieren',               'In der App auf „Code kopieren". Das ist der Befehl, den das Lesezeichen ausführt.'],
+    ['Lesezeichen anlegen',         'Rechtsklick auf die Leiste → Seite hinzufügen. Namen eintragen, Code als Adresse einfügen, speichern.'],
+    ['Sesam öffnen',                'Den Gottesdienstkalender aufrufen. Welcher Monat gerade zu sehen ist, spielt keine Rolle.'],
+    ['Lesezeichen klicken',         'Zweimal nach dem Datum gefragt — Anfang und Ende. Danach liegen die Termine in der Zwischenablage.'],
+    ['Einfügen und auswerten',      'Zurück in der App ins große Feld einfügen und auf „Auswerten".'],
+    ['Prüfen und übernehmen',       'Regelmäßige Gottesdienste und Hochfeste sind vorgehakt. Rest anhaken oder weglassen — dann übernehmen.']
+  ];
+
+  var rahmen = document.getElementById('rahmen');
+  var buehne = document.getElementById('buehne');
+  var szenen = buehne.querySelectorAll('.szene');
+  var punkteBox = document.getElementById('punkte');
+  var zaehler = document.getElementById('zaehler');
+  var bildtext = document.getElementById('bildtext');
+  var knopfPlay = document.getElementById('abspielen');
+
+  var idx = 0;
+  var laeuft = true;
+  var timer = null;
+  var punkte = [];
+
+  /* Die Buehne ist innen fest 640x400 und wird auf die Breite skaliert. */
+  function skalieren() {
+    var f = rahmen.clientWidth / 640;
+    buehne.style.transform = 'scale(' + f + ')';
+    rahmen.style.height = Math.round(400 * f) + 'px';
+  }
+
+  /* Fortschrittspunkte anlegen */
+  for (var i = 0; i < szenen.length; i++) {
+    (function (n) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.title = 'Schritt ' + (n + 1);
+      b.innerHTML = '<span class="leiste-fuell"></span>';
+      b.onclick = function () { zeige(n); };
+      punkteBox.appendChild(b);
+      punkte.push(b);
+    })(i);
+  }
+
+  function dauer(n) {
+    return parseInt(szenen[n].getAttribute('data-dauer'), 10) || 6000;
+  }
+
+  function zeige(n) {
+    idx = (n + szenen.length) % szenen.length;
+
+    for (var i = 0; i < szenen.length; i++) {
+      szenen[i].className = 'szene';
+      punkte[i].className = i < idx ? 'erledigt' : '';
+      punkte[i].firstChild.style.animationDuration = '';
+    }
+
+    /* Durch das erneute Setzen der Klasse starten alle Animationen
+       der Szene von vorn. Das Auslesen von offsetWidth erzwingt dabei
+       den Zwischenschritt — sonst fasst der Browser beides zusammen. */
+    void szenen[idx].offsetWidth;
+    szenen[idx].className = 'szene aktiv';
+
+    punkte[idx].className = 'jetzt';
+    punkte[idx].firstChild.style.animationDuration = dauer(idx) + 'ms';
+
+    zaehler.textContent = (idx + 1) + '/' + szenen.length;
+    bildtext.firstChild.textContent = TEXTE[idx][0];
+    bildtext.lastChild.textContent = TEXTE[idx][1];
+
+    planen();
+  }
+
+  function planen() {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (laeuft) {
+      timer = setTimeout(function () { zeige(idx + 1); }, dauer(idx));
+    }
+  }
+
+  function umschalten(an) {
+    laeuft = an;
+    document.body.classList.toggle('pausiert', !an);
+    knopfPlay.textContent = an ? 'Pause' : 'Abspielen';
+    if (an) { planen(); } else if (timer) { clearTimeout(timer); timer = null; }
+  }
+
+  /* Vor und zurueck halten den Ablauf nicht an: ein angehaltenes Bild
+     waere im ersten Moment fast leer, weil die Einblendungen erst
+     nacheinander kommen. Zum Stehenbleiben gibt es die Pause-Taste. */
+  knopfPlay.onclick = function () { umschalten(!laeuft); };
+  document.getElementById('vor').onclick = function () { zeige(idx + 1); };
+  document.getElementById('zurueck').onclick = function () { zeige(idx - 1); };
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowRight') { zeige(idx + 1); }
+    else if (e.key === 'ArrowLeft') { zeige(idx - 1); }
+    else if (e.key === ' ') { e.preventDefault(); umschalten(!laeuft); }
+  });
+
+  /* Laeuft im Hintergrund nicht weiter — sonst ist beim Zurueckkommen
+     alles vorbei. */
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && laeuft) { umschalten(false); }
+  });
+
+  window.addEventListener('resize', skalieren);
+  skalieren();
+  zeige(0);
+})();
+</script>
+
+</body>
+</html>

@@ -7,7 +7,7 @@
   var GROUP_COUNT = 8;
   // Bei jeder Aktualisierung erhoehen und in index.html die ?v=-Nummer
   // der <script>-Zeilen mitziehen.
-  var APP_VERSION = '4';
+  var APP_VERSION = '5';
   var STORAGE_KEY = 'miniplan.v1';
   var HILFE_KEY = 'miniplan.hilfe';
 
