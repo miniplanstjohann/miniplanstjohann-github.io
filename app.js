@@ -7,7 +7,7 @@
   var GROUP_COUNT = 8;
   // Bei jeder Aktualisierung erhoehen und in index.html die ?v=-Nummer
   // der <script>-Zeilen mitziehen.
-  var APP_VERSION = '2';
+  var APP_VERSION = '3';
   var STORAGE_KEY = 'miniplan.v1';
 
   var MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
@@ -19,7 +19,7 @@
   // Voreinstellung für die Gottesdienst-Liste des Generators.
   var DEFAULT_SERVICES = [
     { weekday: 0, time: '09:00', location: 'St. Johann', count: 2, on: true },
-    { weekday: 0, time: '18:00', location: 'Gorheim', count: 1, on: true }
+    { weekday: 0, time: '18:30', location: 'Gorheim', count: 1, on: true }
   ];
 
   var MODE_LABEL = { rotation: 'Reihum', all: 'Alle ministrieren', leiter: 'Leiterrunde' };
@@ -886,6 +886,267 @@
     return str.replace(/[^\wäöüÄÖÜß\-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
   }
 
+  /* ------------------------------------------------------------ Sesam-Import */
+
+  /* Titel, hinter denen nie ein Ministrantendienst steckt. */
+  var SESAM_AUS = [
+    /^\s*keine\b/i, /orgelunterricht/i, /anlieferung/i, /aufbau/i, /abbau/i,
+    /stadtf(ü|ue)hrung/i, /adventskranz/i, /seelsorgliche/i, /beichte/i,
+    /trauerfeier/i, /taufe/i, /kirchenmusik/i, /verwaltungsstandort/i,
+    /* Schulgottesdienste tragen oft "zu Weihnachten" im Titel und wuerden
+       sonst ueber die Hochfest-Liste faelschlich vorangehakt. */
+    /schulgottesdienst/i, /weggottesdienst/i, /impuls/i
+  ];
+
+  /* Titel, die auf ein Hochfest hindeuten. */
+  var SESAM_FEST = [
+    /rorate/i, /christmette/i, /weihnacht/i, /krippenfeier/i, /patrozinium/i,
+    /jahresabschluss/i, /silvester/i, /dreik(ö|oe)nig/i, /vesper/i, /ostern/i,
+    /palmsonntag/i, /karfreitag/i, /gr(ü|ue)ndonnerstag/i, /fronleichnam/i,
+    /allerheiligen/i, /aschermittwoch/i, /erstkommunion/i, /firmung/i,
+    /pfingsten/i, /christk(ö|oe)nig/i, /advent/i, /himmelfahrt/i
+  ];
+
+  /*
+   * Feste Festtage als MM-TT. Noetig, weil die Christmette in Sesam schlicht
+   * "Eucharistiefeier" heisst — ueber den Titel allein waere sie nicht als
+   * Hochfest zu erkennen.
+   */
+  var SESAM_FESTTAGE = ['12-24', '12-25', '12-26', '12-31',
+    '01-01', '01-06', '08-15', '11-01'];
+
+  /*
+   * Nichtssagende Titel. Nur bei diesen bleibt die Bemerkung leer — sonst
+   * wuerde z.B. "Eucharistiefeier zum Patrozinium" am Sonntag um 9 Uhr als
+   * gewoehnlicher Sonntagsgottesdienst durchlaufen und der Anlass verloren.
+   */
+  var SESAM_ALLERWELT = /^(eucharistiefeier|wortgottesfeier|heilige messe|messe|gottesdienst)$/i;
+
+  var sesamVorschlaege = null;
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function sesamTrifft(muster, titel) {
+    var treffer = false;
+    muster.forEach(function (re) { if (re.test(titel)) treffer = true; });
+    return treffer;
+  }
+
+  /* Sesam nennt Orte "111 Sigmaringen St. Johann" — auf den eigenen Namen
+     aus der Gottesdienst-Liste zurueckfuehren, sonst nur die Kennziffer weg. */
+  function sesamOrtKurz(ort) {
+    var treffer = null;
+    state.services.forEach(function (svc) {
+      if (treffer || !svc.location) return;
+      if (ort.toLowerCase().indexOf(svc.location.toLowerCase()) > -1) treffer = svc.location;
+    });
+    return treffer || ort.replace(/^\d+\s+/, '');
+  }
+
+  function sesamOrtBekannt(ort) {
+    var bekannt = false;
+    state.services.forEach(function (svc) {
+      if (!svc.location) return;
+      if (ort.toLowerCase().indexOf(svc.location.toLowerCase()) > -1) bekannt = true;
+    });
+    return bekannt;
+  }
+
+  /* Nimmt den Export des Lesezeichens oder die Rohantwort der Schnittstelle. */
+  function sesamParse(raw) {
+    var txt = (raw || '').trim();
+    if (!txt) return { fehler: 'Es ist nichts eingefügt.' };
+
+    var data;
+    try {
+      data = JSON.parse(txt);
+    } catch (err) {
+      return { fehler: 'Das ist kein gültiger Export. Bitte den gesamten Inhalt einfügen.' };
+    }
+
+    var liste;
+    if (data && Array.isArray(data.termine)) {
+      liste = data.termine.map(function (t) {
+        return {
+          datum: String(t.datum || ''), zeit: String(t.zeit || ''),
+          ort: String(t.ort || '').trim(), titel: String(t.titel || '').trim()
+        };
+      });
+    } else if (data && data.data && data.data.termine) {
+      liste = Object.keys(data.data.termine).map(function (k) {
+        var v = data.data.termine[k];
+        var d = new Date(v.start * 1000);
+        return {
+          datum: toISO(d),
+          zeit: pad2(d.getHours()) + ':' + pad2(d.getMinutes()),
+          ort: String(v.name_intern || '').trim(),
+          titel: String(v.title || '').trim()
+        };
+      });
+    } else {
+      return { fehler: 'Unbekanntes Format — erwartet wird der Export aus Sesam.' };
+    }
+
+    liste = liste.filter(function (t) {
+      return /^\d{4}-\d{2}-\d{2}$/.test(t.datum) && /^\d{2}:\d{2}$/.test(t.zeit);
+    });
+    if (!liste.length) return { fehler: 'Der Export enthält keine verwertbaren Termine.' };
+    return { termine: liste };
+  }
+
+  /*
+   * Teilt die Termine in drei Toepfe: was der Gottesdienst-Liste entspricht,
+   * was nach Hochfest aussieht, und was gar nicht erst angeboten wird.
+   */
+  function sesamClassify(liste) {
+    var out = liste.map(function (t) {
+      var d = parseDate(t.datum);
+      var svc = null;
+      state.services.forEach(function (s) {
+        if (svc || !s.location) return;
+        if (s.weekday === d.getDay() && s.time === t.zeit &&
+            t.ort.toLowerCase().indexOf(s.location.toLowerCase()) > -1) svc = s;
+      });
+
+      var gruppe, grund = '';
+      if (!sesamOrtBekannt(t.ort)) {
+        gruppe = 'aus'; grund = 'anderer Ort';
+      } else if (/^\s*keine\b/i.test(t.titel)) {
+        gruppe = 'aus'; grund = 'abgesagt';
+      } else if (sesamTrifft(SESAM_AUS, t.titel)) {
+        gruppe = 'aus'; grund = 'kein Ministrantendienst';
+      } else if (svc) {
+        gruppe = 'regel';
+      } else if (sesamTrifft(SESAM_FEST, t.titel) ||
+                 SESAM_FESTTAGE.indexOf(t.datum.slice(5)) > -1) {
+        gruppe = 'fest'; grund = 'Hochfest';
+      } else {
+        gruppe = 'weitere';
+      }
+
+      return {
+        datum: t.datum, zeit: t.zeit, titel: t.titel,
+        ort: sesamOrtKurz(t.ort), gruppe: gruppe, grund: grund,
+        count: svc ? svc.count : 2
+      };
+    });
+
+    out.sort(function (a, b) {
+      return a.datum === b.datum
+        ? a.zeit.localeCompare(b.zeit)
+        : a.datum.localeCompare(b.datum);
+    });
+    return out;
+  }
+
+  var SESAM_GRUPPEN = [
+    { key: 'vorschlag', titel: 'Vorgeschlagen', an: true,
+      hint: 'Regelmäßige Gottesdienste aus deiner Liste und erkannte Hochfeste.' },
+    { key: 'weitere', titel: 'Weitere Gottesdienste', an: false,
+      hint: 'An deinen Orten, aber nicht eindeutig zuzuordnen — bitte durchsehen.' },
+    { key: 'aus', titel: 'Ausgeblendet', an: false,
+      hint: 'Absagen, andere Orte und Termine ohne Ministrantendienst.' }
+  ];
+
+  var SESAM_TOPF = { regel: 'vorschlag', fest: 'vorschlag', weitere: 'weitere', aus: 'aus' };
+
+  function renderSesam() {
+    var box = $('#sesam-result');
+    box.innerHTML = '';
+    if (!sesamVorschlaege) return;
+
+    var vorhanden = {};
+    activePlan().events.forEach(function (ev) { vorhanden[ev.date + ' ' + ev.time] = true; });
+
+    SESAM_GRUPPEN.forEach(function (g) {
+      var zeilen = sesamVorschlaege.filter(function (v) { return SESAM_TOPF[v.gruppe] === g.key; });
+      if (!zeilen.length) return;
+
+      var tbl = el('table', { class: 'sesam-table' });
+      zeilen.forEach(function (v) {
+        var schon = !!vorhanden[v.datum + ' ' + v.zeit];
+        var cb = el('input', { type: 'checkbox' });
+        cb.checked = g.an && !schon;
+        cb.disabled = schon;
+        v.feld = cb;
+        tbl.appendChild(el('tr', { class: schon ? 'sesam-schon' : null }, [
+          el('td', { class: 'sesam-cb' }, [cb]),
+          // formatDate() bringt den Wochentag schon mit.
+          el('td', { class: 'sesam-tag', text: formatDate(v.datum) }),
+          el('td', { text: v.zeit }),
+          el('td', { text: v.ort }),
+          el('td', { class: 'sesam-titel', text: v.titel }),
+          el('td', { class: 'sesam-grund', text: schon ? 'schon im Plan' : v.grund })
+        ]));
+      });
+
+      if (g.key === 'aus') {
+        box.appendChild(el('details', { class: 'sesam-group' }, [
+          el('summary', { text: g.titel + ' (' + zeilen.length + ')' }),
+          el('p', { class: 'hint', text: g.hint }),
+          tbl
+        ]));
+      } else {
+        box.appendChild(el('div', { class: 'sesam-group' }, [
+          el('h3', { text: g.titel + ' (' + zeilen.length + ')' }),
+          el('p', { class: 'hint', text: g.hint }),
+          tbl
+        ]));
+      }
+    });
+
+    var knopf = el('button', { type: 'button', class: 'primary', text: 'Ausgewählte übernehmen' });
+    knopf.addEventListener('click', sesamApply);
+    box.appendChild(el('div', { class: 'row-actions' }, [knopf]));
+  }
+
+  function sesamApply() {
+    if (!sesamVorschlaege) return;
+
+    var plan = activePlan();
+    var vorhanden = {};
+    plan.events.forEach(function (ev) { vorhanden[ev.date + ' ' + ev.time] = true; });
+
+    var neu = [];
+    sesamVorschlaege.forEach(function (v) {
+      if (!v.feld || !v.feld.checked) return;
+      var schluessel = v.datum + ' ' + v.zeit;
+      if (vorhanden[schluessel]) return;
+      vorhanden[schluessel] = true;
+      neu.push(newEvent({
+        date: v.datum, time: v.zeit, location: v.ort,
+        // Den Titel als Bemerkung mitgeben. Leer bleibt sie nur beim
+        // gewoehnlichen Sonntagsgottesdienst: "Patrozinium" soll auch auf dem
+        // regulaeren Sonntagsplatz stehen bleiben, und an Heiligabend ist auch
+        // eine schlichte "Eucharistiefeier" einen Hinweis wert.
+        note: (v.gruppe === 'regel' && SESAM_ALLERWELT.test(v.titel)) ? '' : v.titel,
+        mode: 'rotation', count: v.count
+      }));
+    });
+
+    if (!neu.length) {
+      $('#sesam-status').textContent = 'Nichts ausgewählt.';
+      return;
+    }
+
+    plan.events = plan.events.concat(neu);
+    sesamVorschlaege = null;
+    $('#sesam-input').value = '';
+    $('#sesam-result').innerHTML = '';
+    commit(true);
+    $('#sesam-status').textContent = neu.length === 1
+      ? '1 Termin übernommen.'
+      : neu.length + ' Termine übernommen.';
+  }
+
+  /* Baut die javascript:-Adresse aus dem Quellblock in index.html. */
+  function sesamCodeBauen() {
+    var src = document.getElementById('sesam-bookmarklet-src');
+    if (!src) return '';
+    var code = src.textContent.replace(/\s+/g, ' ').trim();
+    return 'javascript:' + encodeURIComponent(code);
+  }
+
   /* ------------------------------------------------------------- Neuzeichnen */
 
   function commit(full) {
@@ -1105,6 +1366,49 @@
           btn.disabled = false;
           btn.textContent = label;
         });
+    });
+
+    $('#sesam-help-toggle').addEventListener('click', function () {
+      var box = $('#sesam-help');
+      box.hidden = !box.hidden;
+      if (!box.hidden && !$('#sesam-code').value) $('#sesam-code').value = sesamCodeBauen();
+    });
+
+    $('#sesam-code-copy').addEventListener('click', function () {
+      var feld = $('#sesam-code');
+      feld.value = sesamCodeBauen();
+      feld.focus();
+      feld.select();
+      var fertig = function () { $('#sesam-status').textContent = 'Code kopiert.'; };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(feld.value).then(fertig, function () {
+          $('#sesam-status').textContent = 'Bitte von Hand kopieren (Cmd+C).';
+        });
+      } else {
+        $('#sesam-status').textContent = 'Bitte von Hand kopieren (Cmd+C).';
+      }
+    });
+
+    $('#sesam-parse').addEventListener('click', function () {
+      var ergebnis = sesamParse($('#sesam-input').value);
+      if (ergebnis.fehler) {
+        sesamVorschlaege = null;
+        renderSesam();
+        $('#sesam-status').textContent = ergebnis.fehler;
+        return;
+      }
+      sesamVorschlaege = sesamClassify(ergebnis.termine);
+      renderSesam();
+      var angeboten = sesamVorschlaege.filter(function (v) { return v.gruppe !== 'aus'; }).length;
+      $('#sesam-status').textContent = ergebnis.termine.length + ' Termine gelesen, '
+        + angeboten + ' zur Auswahl.';
+    });
+
+    $('#sesam-reset').addEventListener('click', function () {
+      sesamVorschlaege = null;
+      $('#sesam-input').value = '';
+      renderSesam();
+      $('#sesam-status').textContent = '';
     });
 
     $('#json-export').addEventListener('click', function () {

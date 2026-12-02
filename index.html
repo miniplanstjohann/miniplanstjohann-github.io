@@ -349,6 +349,59 @@
     margin: 4px 0 0;
   }
 
+  /* ---------------------------------------------------------- Sesam-Import */
+
+  #sesam-input, #sesam-code {
+    width: 100%;
+    font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    padding: 9px 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    background: #fff;
+    color: var(--ink);
+    resize: vertical;
+  }
+  #sesam-code { background: var(--brand-tint); }
+
+  #sesam-help {
+    margin: 0 0 16px;
+    padding: 14px 16px;
+    background: var(--warm);
+    border: 1px solid var(--warm-line);
+    border-radius: 8px;
+    font-size: 13.5px;
+  }
+  #sesam-help h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+  #sesam-help h3 + p { margin-top: 0; }
+  #sesam-help ol { margin: 6px 0 12px; padding-left: 20px; }
+  #sesam-help li { margin: 4px 0; }
+  #sesam-help .hint { margin: 10px 0 0; }
+
+  .sesam-group { margin-top: 20px; }
+  .sesam-group h3 { margin: 0 0 2px; font-size: 13px; font-weight: 650; }
+  .sesam-group > .hint { margin: 0 0 8px; }
+  .sesam-group summary {
+    cursor: pointer; font-size: 13px; font-weight: 650; color: var(--soft);
+    padding: 4px 0;
+  }
+  .sesam-group summary:hover { color: var(--ink); }
+
+  .sesam-table { font-size: 13px; }
+  .sesam-table td {
+    padding: 3px 6px; border-bottom: 1px solid var(--line);
+    white-space: nowrap; vertical-align: middle;
+  }
+  .sesam-table td.sesam-cb { width: 26px; }
+  .sesam-table td.sesam-titel { white-space: normal; width: 100%; }
+  .sesam-table td.sesam-tag { color: var(--soft); }
+  .sesam-table td.sesam-grund {
+    color: var(--soft); font-size: 12px; text-align: right;
+  }
+  .sesam-table input[type=checkbox] {
+    width: 15px; height: 15px; accent-color: var(--brand);
+  }
+  .sesam-table tr.sesam-schon { opacity: .45; }
+
   /* ------------------------------------------------------------------ Dialog */
 
   dialog#event-dialog {
@@ -474,6 +527,59 @@
   </section>
 
   <!-- ------------------------------------------------------------- Terminliste -->
+  <!-- ------------------------------------------------- Aus Sesam uebernehmen -->
+  <section class="card">
+    <h2>Aus Sesam übernehmen</h2>
+    <p class="hint">
+      Gottesdienste aus dem Pfarrkalender einlesen, statt sie von Hand anzulegen.
+      Du bekommst eine Vorschlagsliste und entscheidest selbst, was in den Plan
+      wandert — ändern, ergänzen und löschen geht danach wie gewohnt.
+      <button id="sesam-help-toggle" type="button" class="link-btn">Wie komme ich an die Termine?</button>
+    </p>
+
+    <div id="sesam-help" hidden>
+      <h3>Einmal einrichten</h3>
+      <p>
+        Ein Lesezeichen holt die Termine direkt aus Sesam. Das muss dort
+        passieren, weil Sesam deine Anmeldung braucht — eine fremde Website
+        darf da nicht hineinschauen.
+      </p>
+      <ol>
+        <li>Lesezeichenleiste anzeigen (<strong>Cmd+Shift+B</strong>)</li>
+        <li>Rechtsklick auf die Leiste → <strong>Seite hinzufügen</strong></li>
+        <li>Als Name <strong>Sesam → Miniplan</strong> eintragen</li>
+        <li>Als Adresse den Code unten einfügen, speichern</li>
+      </ol>
+      <textarea id="sesam-code" rows="3" readonly></textarea>
+      <div class="footer-actions" style="margin-top:10px;">
+        <button id="sesam-code-copy" type="button">Code kopieren</button>
+      </div>
+
+      <h3 style="margin-top:16px;">Jedes Mal</h3>
+      <ol>
+        <li>In Sesam die <strong>Kalenderansicht</strong> öffnen</li>
+        <li>Auf das Lesezeichen <strong>Sesam → Miniplan</strong> klicken</li>
+        <li>Zeitraum angeben — die Termine liegen dann in der Zwischenablage</li>
+        <li>Hier unten einfügen und auf <strong>Auswerten</strong></li>
+      </ol>
+      <p class="hint">
+        Die Zuordnung richtet sich nach deiner Gottesdienst-Liste oben.
+        Was dort als regelmäßig eingetragen ist, wird vorangehakt.
+      </p>
+    </div>
+
+    <textarea id="sesam-input" rows="4"
+      placeholder="Hier den Export aus Sesam einfügen …"></textarea>
+
+    <div class="row-actions">
+      <button id="sesam-parse" type="button">Auswerten</button>
+      <button id="sesam-reset" type="button" class="danger-text">Zurücksetzen</button>
+      <span class="status" id="sesam-status"></span>
+    </div>
+
+    <div id="sesam-result"></div>
+  </section>
+
   <section class="card">
     <h2>Termine <span class="muted" style="font-weight:400;">— <span id="event-count">0 Termine</span></span></h2>
     <p class="hint">Die Einteilung wird laufend neu berechnet. „Alle" und „Leiterrunde" pausieren die Reihenfolge — danach geht es nahtlos weiter.</p>
@@ -606,8 +712,82 @@
 <!-- Die ?v=-Nummer bei jeder Aktualisierung erhoehen: sie zwingt den
      Browser, die Datei neu zu laden statt die alte aus dem Cache zu nehmen.
      Muss zu APP_VERSION in app.js passen. -->
-<script src="logo.js?v=2"></script>
-<script src="pdf.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<!-- Quelle des Lesezeichens. app.js baut daraus die javascript:-Adresse,
+     damit Code und Anzeige nicht auseinanderlaufen. Nur /* */-Kommentare
+     verwenden und jede Anweisung mit Semikolon beenden: der Code wird auf
+     eine Zeile zusammengezogen. -->
+<script type="text/plain" id="sesam-bookmarklet-src">
+(function () {
+  var frueher = performance.getEntriesByType('resource').map(function (e) { return e.name; })
+    .filter(function (n) { return n.indexOf('action=getTermine') > -1; }).pop();
+  var pfad = '';
+  var fid = '';
+  if (frueher) {
+    var u = new URL(frueher);
+    pfad = u.pathname;
+    fid = u.searchParams.get('filterId') || '';
+  } else if (location.pathname.indexOf('/edith/elem/') > -1) {
+    pfad = location.pathname.replace('/edith/elem/', '/ajax/d/');
+  } else {
+    alert('Bitte zuerst die Kalenderansicht in Sesam oeffnen.');
+    return;
+  }
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function fmt(d) { return d.getDate() + '.' + (d.getMonth() + 1) + '.' + d.getFullYear(); }
+  function frage(text, vorgabe) {
+    var s = prompt(text, vorgabe);
+    if (s === null) { return null; }
+    var m = s.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+    if (!m) { alert('Bitte im Format TT.MM.JJJJ angeben.'); return null; }
+    return new Date(+m[3], +m[2] - 1, +m[1]);
+  }
+  var heute = new Date();
+  var spaeter = new Date(heute.getFullYear(), heute.getMonth() + 3, heute.getDate());
+  var von = frage('Zeitraum von:', fmt(heute));
+  if (!von) { return; }
+  var bis = frage('Zeitraum bis:', fmt(spaeter));
+  if (!bis) { return; }
+  bis.setHours(23, 59, 59);
+  var url = pfad + '?action=getTermine&start=' + Math.floor(von.getTime() / 1000) +
+    '&end=' + Math.floor(bis.getTime() / 1000) + (fid ? '&filterId=' + fid : '');
+  function zeige(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;top:5%;left:5%;width:90%;height:60%;z-index:99999';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    alert('Bitte mit Cmd+C kopieren, dann in Miniplan einfuegen.');
+    ta.parentNode.removeChild(ta);
+  }
+  fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (j) {
+    var roh = j && j.data && j.data.termine;
+    if (!roh) { alert('Keine Daten erhalten. Bist du noch in Sesam angemeldet?'); return; }
+    var termine = Object.keys(roh).map(function (k) {
+      var v = roh[k];
+      var d = new Date(v.start * 1000);
+      return {
+        datum: d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()),
+        zeit: p2(d.getHours()) + ':' + p2(d.getMinutes()),
+        ort: String(v.name_intern || '').trim(),
+        titel: String(v.title || '').trim()
+      };
+    });
+    if (!termine.length) { alert('In diesem Zeitraum sind keine Termine eingetragen.'); return; }
+    var text = JSON.stringify({ miniplanImport: 1, termine: termine });
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        alert(termine.length + ' Termine kopiert. Jetzt in Miniplan einfuegen.');
+      }, function () { zeige(text); });
+    } else {
+      zeige(text);
+    }
+  }, function (e) { alert('Abruf fehlgeschlagen: ' + e); });
+})()
+</script>
+
+<script src="logo.js?v=3"></script>
+<script src="pdf.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
