@@ -7,9 +7,10 @@
   var GROUP_COUNT = 8;
   // Bei jeder Aktualisierung erhoehen und in index.html die ?v=-Nummer
   // der <script>-Zeilen mitziehen.
-  var APP_VERSION = '5';
+  var APP_VERSION = '6';
   var STORAGE_KEY = 'miniplan.v1';
   var HILFE_KEY = 'miniplan.hilfe';
+  var KAL_HILFE_KEY = 'miniplan.hilfe.kalender';
 
   var MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
     'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -887,6 +888,137 @@
     return str.replace(/[^\wäöüÄÖÜß\-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
   }
 
+
+  /* ------------------------------------------------------- Kalender-Export */
+
+  /* Der Zeitzonenblock gehoert in die Datei hinein. Sonst haengt die Uhrzeit
+     an der Zeitzone des Rechners, auf dem exportiert wurde — ein Plan, der in
+     Rom erstellt wird, waere sonst eine Stunde daneben. */
+  var ICS_ZEITZONE = [
+    'BEGIN:VTIMEZONE',
+    'TZID:Europe/Berlin',
+    'BEGIN:DAYLIGHT',
+    'TZOFFSETFROM:+0100',
+    'TZOFFSETTO:+0200',
+    'TZNAME:CEST',
+    'DTSTART:19700329T020000',
+    'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU',
+    'END:DAYLIGHT',
+    'BEGIN:STANDARD',
+    'TZOFFSETFROM:+0200',
+    'TZOFFSETTO:+0100',
+    'TZNAME:CET',
+    'DTSTART:19701025T030000',
+    'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU',
+    'END:STANDARD',
+    'END:VTIMEZONE'
+  ];
+
+  /* Semikolon, Komma und Backslash haben im Format eine eigene Bedeutung. */
+  function icsSchuetzen(text) {
+    return String(text == null ? '' : text)
+      .replace(/\\/g, '\\\\')
+      .replace(/;/g, '\\;')
+      .replace(/,/g, '\\,')
+      .replace(/\r?\n/g, '\\n');
+  }
+
+  /* Lange Zeilen werden umgebrochen, die Fortsetzung beginnt mit Leerzeichen. */
+  function icsFalten(zeile) {
+    if (zeile.length <= 74) return zeile;
+    var teile = [zeile.slice(0, 74)];
+    var rest = zeile.slice(74);
+    while (rest.length > 73) {
+      teile.push(' ' + rest.slice(0, 73));
+      rest = rest.slice(73);
+    }
+    if (rest) teile.push(' ' + rest);
+    return teile.join('\r\n');
+  }
+
+  function zwei(n) { return ('0' + n).slice(-2); }
+
+  /** Zeitpunkt in Weltzeit — nur fuer den Zeitstempel des Exports. */
+  function icsJetzt() {
+    var d = new Date();
+    return d.getUTCFullYear() + zwei(d.getUTCMonth() + 1) + zwei(d.getUTCDate()) +
+      'T' + zwei(d.getUTCHours()) + zwei(d.getUTCMinutes()) + zwei(d.getUTCSeconds()) + 'Z';
+  }
+
+  /**
+   * Datum und Uhrzeit des Termins, wie sie auf der Uhr stehen. Gerechnet wird
+   * ueber UTC, damit die Zeitzone des Rechners nichts verschiebt — welche Zone
+   * gemeint ist, sagt der Block oben.
+   */
+  function icsZeitpunkt(iso, zeit, plusMinuten) {
+    var t = String(iso).split('-');
+    var z = String(zeit || '09:00').split(':');
+    var d = new Date(Date.UTC(+t[0], +t[1] - 1, +t[2], +z[0], +z[1]));
+    if (plusMinuten) d = new Date(d.getTime() + plusMinuten * 60000);
+    return d.getUTCFullYear() + zwei(d.getUTCMonth() + 1) + zwei(d.getUTCDate()) +
+      'T' + zwei(d.getUTCHours()) + zwei(d.getUTCMinutes()) + '00';
+  }
+
+  /** "Gruppe 3 und 4", "alle Gruppen", "Leiterrunde". */
+  function gruppenText(entry) {
+    if (entry.mode === 'leiter') return 'Leiterrunde';
+    if (entry.mode === 'all') return 'alle Gruppen';
+    var g = entry.groups || [];
+    if (!g.length) return 'noch offen';
+    if (g.length === 1) return 'Gruppe ' + g[0];
+    return 'Gruppe ' + g.slice(0, -1).join(', ') + ' und ' + g[g.length - 1];
+  }
+
+  function icsTitel(entry) {
+    var ort = (entry.event.location || '').trim();
+    return 'Minis' + (ort ? ' ' + ort : '') + ' \u2013 ' + gruppenText(entry);
+  }
+
+  function icsBauen(plan) {
+    var eintraege = computeAssignments(plan);
+    var stempel = icsJetzt();
+
+    /* Die Folgenummer waechst mit jedem Export. Daran erkennt der Kalender,
+       dass die neue Fassung die aeltere ersetzt. */
+    var folge = Math.floor((Date.now() - Date.UTC(2020, 0, 1)) / 60000);
+
+    var zeilen = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Miniplan//Ministrierplan//DE',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'X-WR-CALNAME:' + icsSchuetzen(planTitle(plan))
+    ].concat(ICS_ZEITZONE);
+
+    eintraege.forEach(function (entry) {
+      var ev = entry.event;
+      zeilen.push('BEGIN:VEVENT');
+      /* Die Kennung bleibt dem Termin erhalten, auch wenn sich Datum oder
+         Uhrzeit aendern. Nur so wird beim naechsten Import aktualisiert
+         statt doppelt angelegt. */
+      zeilen.push('UID:' + ev.id + '@miniplan');
+      zeilen.push('DTSTAMP:' + stempel);
+      zeilen.push('SEQUENCE:' + folge);
+      zeilen.push('DTSTART;TZID=Europe/Berlin:' + icsZeitpunkt(ev.date, ev.time, 0));
+      zeilen.push('DTEND;TZID=Europe/Berlin:' + icsZeitpunkt(ev.date, ev.time, 60));
+      zeilen.push('SUMMARY:' + icsSchuetzen(icsTitel(entry)));
+      if (ev.location) zeilen.push('LOCATION:' + icsSchuetzen(ev.location));
+      if (ev.note) zeilen.push('DESCRIPTION:' + icsSchuetzen(ev.note));
+      zeilen.push('END:VEVENT');
+    });
+
+    zeilen.push('END:VCALENDAR');
+
+    /* Das Format verlangt Zeilenenden mit Wagenruecklauf. */
+    return zeilen.map(icsFalten).join('\r\n') + '\r\n';
+  }
+
+  function kalenderHilfeBeschriften() {
+    $('#ics-help-toggle').textContent =
+      $('#ics-help').hidden ? 'Anleitung anzeigen' : 'Anleitung ausblenden';
+  }
+
   /* ------------------------------------------------------------ Sesam-Import */
 
   /* Titel, hinter denen nie ein Ministrantendienst steckt. */
@@ -1421,6 +1553,25 @@
       $('#sesam-input').value = '';
       renderSesam();
       $('#sesam-status').textContent = '';
+    });
+
+    $('#ics-download').addEventListener('click', function () {
+      var plan = activePlan();
+      if (!plan.events.length) { alert('Es sind noch keine Termine erfasst.'); return; }
+      var text = icsBauen(plan);
+      downloadBlob(new Blob([text], { type: 'text/calendar;charset=utf-8' }),
+        safeFilename(planTitle(plan)) + '.ics');
+      $('#ics-status').textContent = plan.events.length +
+        (plan.events.length === 1 ? ' Termin' : ' Termine') + ' in der Datei.';
+    });
+
+    $('#ics-help-toggle').addEventListener('click', function () {
+      var box = $('#ics-help');
+      box.hidden = !box.hidden;
+      kalenderHilfeBeschriften();
+      try {
+        localStorage.setItem(KAL_HILFE_KEY, box.hidden ? 'zu' : 'auf');
+      } catch (err) { /* Privater Modus: dann eben nicht merken. */ }
     });
 
     $('#json-export').addEventListener('click', function () {

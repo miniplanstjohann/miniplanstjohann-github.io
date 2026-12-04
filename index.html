@@ -363,7 +363,7 @@
   }
   #sesam-code { background: var(--brand-tint); }
 
-  #sesam-help {
+  #sesam-help, #ics-help {
     margin: 0 0 16px;
     padding: 14px 16px;
     background: var(--warm);
@@ -371,11 +371,12 @@
     border-radius: 8px;
     font-size: 13.5px;
   }
-  #sesam-help h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
-  #sesam-help h3 + p { margin-top: 0; }
-  #sesam-help ol { margin: 6px 0 12px; padding-left: 20px; }
-  #sesam-help li { margin: 4px 0; }
-  #sesam-help .hint { margin: 10px 0 0; }
+  #sesam-help h3, #ics-help h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+  #sesam-help h3 + p, #ics-help h3 + p { margin-top: 0; }
+  #sesam-help ol, #ics-help ol { margin: 6px 0 12px; padding-left: 20px; }
+  #sesam-help li, #ics-help li { margin: 4px 0; }
+  #sesam-help .hint, #ics-help .hint { margin: 10px 0 0; }
+  #ics-help h3 + ol { margin-top: 0; }
 
   .sesam-group { margin-top: 20px; }
   .sesam-group h3 { margin: 0 0 2px; font-size: 13px; font-weight: 650; }
@@ -640,6 +641,50 @@
     </div>
   </section>
 
+  <!-- ---------------------------------------------------------------- Kalender -->
+  <section class="card">
+    <h2>In den Kalender</h2>
+    <p class="hint">
+      Gibt alle Termine dieses Plans als Kalenderdatei aus — mit Datum, Uhrzeit,
+      Ort und den eingeteilten Gruppen. Gedacht für einen gemeinsamen Kalender,
+      den die Leiterrunde abonniert.
+      <button id="ics-help-toggle" type="button" class="link-btn">Anleitung ausblenden</button>
+    </p>
+
+    <div id="ics-help">
+      <h3>Einmal einrichten</h3>
+      <ol>
+        <li>In Google Kalender links bei <strong>Weitere Kalender</strong> auf
+          <strong>+</strong> → <strong>Neuen Kalender einrichten</strong>,
+          z.B. „Minis St. Johann"</li>
+        <li>Beim neuen Kalender auf <strong>Einstellungen und Freigabe</strong> →
+          <strong>Für bestimmte Personen freigeben</strong> → die Leiter eintragen</li>
+      </ol>
+
+      <h3>Jedes Mal</h3>
+      <ol>
+        <li>Hier auf <strong>Kalenderdatei herunterladen</strong></li>
+        <li>In Google Kalender: Zahnrad → <strong>Einstellungen</strong> →
+          <strong>Importieren &amp; exportieren</strong></li>
+        <li>Datei auswählen, als Zielkalender <strong>Minis St. Johann</strong>,
+          dann <strong>Importieren</strong></li>
+      </ol>
+
+      <p class="hint">
+        Ein zweiter Import aktualisiert die vorhandenen Termine, statt sie zu
+        verdoppeln. Nur was du aus dem Plan <em>gelöscht</em> hast, bleibt im
+        Kalender stehen und muss dort von Hand weg. Das Importieren geht nur am
+        Rechner, nicht in der Handy-App — gesehen wird der Kalender danach
+        überall.
+      </p>
+    </div>
+
+    <div class="row-actions">
+      <button id="ics-download" type="button">Kalenderdatei herunterladen</button>
+      <span class="status" id="ics-status"></span>
+    </div>
+  </section>
+
   <!-- ------------------------------------------------------------------ Bilanz -->
   <section class="card">
     <h2>Einsätze je Gruppe</h2>
@@ -798,8 +843,8 @@
 })()
 </script>
 
-<script src="logo.js?v=5"></script>
-<script src="pdf.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="logo.js?v=6"></script>
+<script src="pdf.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
